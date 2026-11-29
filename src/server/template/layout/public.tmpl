@@ -19,6 +19,12 @@
       {{template "page.about" .}}
       {{else if eq .PageTemplate "page.terms"}}
       {{template "page.terms" .}}
+      {{else if eq .PageTemplate "page.dpo"}}
+      {{template "page.dpo" .}}
+      {{else if eq .PageTemplate "page.security-policy"}}
+      {{template "page.security-policy" .}}
+      {{else if eq .PageTemplate "page.security-thanks"}}
+      {{template "page.security-thanks" .}}
       {{else if eq .PageTemplate "page.error"}}
       {{template "page.error" .}}
       {{else}}
@@ -52,15 +58,6 @@
         <section class="section-card" id="contact" aria-labelledby="contact-title"><h2 id="contact-title">{{t .Lang "privacy.contact.title"}}</h2>{{if .Privacy.DPOEmail}}<p>{{if .Privacy.DPOName}}{{.Privacy.DPOName}}: {{end}}<a href="mailto:{{.Privacy.DPOEmail}}">{{.Privacy.DPOEmail}}</a></p>{{else}}<p>{{t .Lang "privacy.contact.inquiry"}} <a href="{{path "/server/security"}}">{{t .Lang "privacy.contact.security"}}</a>.</p>{{end}}<p><a href="{{path "/server/dpo"}}">{{t .Lang "privacy.contact.dpo"}}</a></p></section>
       </article>
       {{end}}
-      {{if .DPO}}
-      <section class="section-card" aria-labelledby="dpo-contact-title">
-        <h2 id="dpo-contact-title">{{t .Lang "dpo.contact.title"}}</h2>
-        {{if .DPO.Name}}<p>{{.DPO.Name}}</p>{{end}}
-        {{if .DPO.Email}}<p><a href="mailto:{{.DPO.Email}}">{{.DPO.Email}}</a></p>{{else}}<p>{{t .Lang "dpo.contact.body"}}</p><p><a href="{{path .DPO.SecurityURL}}">{{t .Lang "page.security.title"}}</a></p>{{end}}
-        <p><a href="{{path .DPO.PrivacyURL}}">{{t .Lang "page.privacy.title"}}</a></p>
-      </section>
-      {{end}}
-      {{if .SecurityPolicyHTML}}<section class="section-card" aria-labelledby="security-policy-content"><h2 id="security-policy-content">{{t .Lang "security.policy.title"}}</h2>{{.SecurityPolicyHTML}}</section>{{end}}
       {{if .Help}}<article><section class="section-card" aria-labelledby="help-content-title"><h2 id="help-content-title">{{t .Lang "page.help.title"}}</h2>{{.Help.HTML}}</section><section class="section-card" aria-labelledby="help-more-title"><h2 id="help-more-title">{{t .Lang "help.more.title"}}</h2><ul class="hub-list">{{range .Help.Pages}}<li><a class="hub-link" href="{{path .Path}}"><span class="hub-title">{{t $.Lang .TitleKey}}</span><span class="hub-desc">{{t $.Lang .DescriptionKey}}</span></a></li>{{end}}</ul></section></article>{{end}}
       {{if .MCPHelp}}
       <article class="mcp-help">
@@ -162,11 +159,6 @@
       <section class="section-card" aria-labelledby="security-report-status-title">
         <h2 id="security-report-status-title">{{t .Lang "security.report.status.title"}}</h2>
         <dl><dt>{{t .Lang "security.report.status.id"}}</dt><dd>{{.SecurityReport.TrackingID}}</dd><dt>{{t .Lang "security.report.status.state"}}</dt><dd>{{t .Lang (printf "security.report.status.%s" .SecurityReport.Status)}}</dd><dt>{{t .Lang "security.report.status.severity"}}</dt><dd>{{.SecurityReport.Severity}}</dd><dt>{{t .Lang "security.report.status.comment"}}</dt><dd>{{.SecurityReport.ResearcherComment}}</dd>{{if .SecurityReport.DisclosureDate}}<dt>{{t .Lang "security.report.status.date"}}</dt><dd><time>{{.SecurityReport.DisclosureDate}}</time></dd>{{end}}</dl>
-      </section>
-      {{end}}
-      {{if eq .TitleKey "security.thanks.title"}}
-      <section class="section-card" aria-labelledby="security-thanks-title"><h2 id="security-thanks-title">{{t .Lang "security.thanks.title"}}</h2>
-        {{if .SecurityThanks}}<div class="table-wrapper"><table class="data-table"><thead><tr><th>{{t .Lang "security.thanks.credit"}}</th><th>{{t .Lang "security.thanks.severity"}}</th><th>{{t .Lang "security.thanks.date"}}</th></tr></thead><tbody>{{range .SecurityThanks}}<tr><td>{{.Credit}}</td><td>{{.Severity}}</td><td><time>{{.DisclosedOn}}</time></td></tr>{{end}}</tbody></table></div>{{else}}<p>{{t .Lang "security.thanks.empty"}}</p>{{end}}
       </section>
       {{end}}
       {{if .Tokens}}

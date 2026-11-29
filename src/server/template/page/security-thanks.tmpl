@@ -1,0 +1,3 @@
+{{define "page.security-thanks"}}<section class="section-card" aria-labelledby="security-thanks-title"><h2 id="security-thanks-title">{{t .Lang "security.thanks.title"}}</h2>
+        {{if .SecurityThanks}}<div class="table-wrapper"><table class="data-table"><thead><tr><th>{{t .Lang "security.thanks.credit"}}</th><th>{{t .Lang "security.thanks.severity"}}</th><th>{{t .Lang "security.thanks.date"}}</th></tr></thead><tbody>{{range .SecurityThanks}}<tr><td>{{.Credit}}</td><td>{{.Severity}}</td><td><time>{{.DisclosedOn}}</time></td></tr>{{end}}</tbody></table></div>{{else}}<p>{{t .Lang "security.thanks.empty"}}</p>{{end}}
+      </section>{{end}}
