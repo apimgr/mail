@@ -347,6 +347,9 @@ func (s *Scheduler) registerBuiltInTasks() {
 	if handler := s.handlers["i2p_health"]; handler != nil {
 		s.RegisterTask("i2p_health", "I2P Health Check", "@every 10m", handler, true)
 	}
+	if handler := s.handlers["tor_health"]; handler != nil {
+		s.RegisterTask("tor_health", "Tor Health Check", "@every 10m", handler, true)
+	}
 }
 
 func unavailableTask(subsystem string) TaskHandler {
@@ -448,6 +451,25 @@ func (s *Scheduler) SetI2PHealthHandler(handler TaskHandler) error {
 				s.runTask(task)
 			}()
 		}
+	}
+	return nil
+}
+
+// SetTorHealthHandler registers the required Tor health task when Tor is available.
+func (s *Scheduler) SetTorHealthHandler(handler TaskHandler) error {
+	if handler == nil {
+		return fmt.Errorf("tor health task handler is required")
+	}
+	s.mu.Lock()
+	if _, exists := s.tasks["tor_health"]; exists || s.handlers["tor_health"] != nil {
+		s.mu.Unlock()
+		return fmt.Errorf("tor health task is already registered")
+	}
+	s.handlers["tor_health"] = handler
+	started := s.started
+	s.mu.Unlock()
+	if started {
+		s.RegisterTask("tor_health", "Tor Health Check", "@every 10m", handler, true)
 	}
 	return nil
 }

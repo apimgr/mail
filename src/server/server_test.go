@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +21,7 @@ import (
 	commonsecurity "github.com/apimgr/mail/src/common/security"
 	"github.com/apimgr/mail/src/config"
 	"github.com/apimgr/mail/src/database"
+	"github.com/apimgr/mail/src/scheduler"
 )
 
 func TestHealthAboutVersionRoutesAndSecurityHeaders(t *testing.T) {
@@ -98,6 +100,46 @@ func TestHealthProjectUsesConfiguredBranding(t *testing.T) {
 	got := server.buildHealthResponse(httptest.NewRequest(http.MethodGet, "/server/healthz", nil)).Project
 	if got.Name != cfg.Server.Branding.Title || got.Tagline != cfg.Server.Branding.Tagline || got.Description != cfg.Server.Branding.Description {
 		t.Fatalf("health project branding = %#v", got)
+	}
+}
+
+func TestSetSchedulerRegistersTorHealthOnlyWhenBinaryExists(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not expose Unix executable permission bits")
+	}
+	binary := filepath.Join(t.TempDir(), "tor")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name     string
+		binary   string
+		wantTask bool
+	}{
+		{name: "available", binary: binary, wantTask: true},
+		{name: "missing", binary: filepath.Join(t.TempDir(), "missing")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := &config.Config{}
+			cfg.Server.Tor.Binary = test.binary
+			srv := New(cfg, nil)
+			sched, err := scheduler.New(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sched.Start()
+			t.Cleanup(sched.Stop)
+			srv.SetScheduler(sched)
+			registered := false
+			for _, state := range sched.TaskStates() {
+				if state.ID == "tor_health" {
+					registered = true
+				}
+			}
+			if registered != test.wantTask {
+				t.Fatalf("tor_health registered = %v, want %v", registered, test.wantTask)
+			}
+		})
 	}
 }
 

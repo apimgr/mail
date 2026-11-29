@@ -167,6 +167,18 @@ func New(cfg config.TorConfig, appPaths *paths.Paths, handler http.Handler) *Man
 	return &Manager{cfg: cfg, paths: appPaths, handler: handler, ctx: ctx, cancel: cancel, status: Status{State: "disabled"}, addressReady: make(chan struct{}), restart: make(chan struct{}, 1)}
 }
 
+// HasBinary reports whether a configured or discoverable Tor executable is available.
+func (m *Manager) HasBinary() bool {
+	if m == nil {
+		return false
+	}
+	m.mu.RLock()
+	binary := m.cfg.Binary
+	m.mu.RUnlock()
+	_, err := resolveBinary(binary)
+	return err == nil
+}
+
 func (m *Manager) Start() {
 	if m == nil || m.handler == nil || m.paths == nil {
 		return
@@ -286,8 +298,16 @@ func (m *Manager) UpdateConfig(cfg config.TorConfig) {
 
 // Restart restarts Tor with the current settings.
 func (m *Manager) Restart() error {
+	return m.RestartContext(context.Background())
+}
+
+// RestartContext restarts Tor and stops waiting when the caller's context ends.
+func (m *Manager) RestartContext(ctx context.Context) error {
 	if m == nil {
 		return errors.New("tor manager is unavailable")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	m.mu.RLock()
 	svc := m.service
@@ -305,11 +325,15 @@ func (m *Manager) Restart() error {
 		}
 	}
 	deadline := time.Now().Add(time.Duration(m.cfg.StartupTimeout+m.cfg.BootstrapTimeout+70) * time.Second)
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
 	for time.Now().Before(deadline) {
 		select {
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-m.ctx.Done():
 			return errors.New("tor manager stopped during restart")
-		case <-time.After(100 * time.Millisecond):
+		case <-ticker.C:
 		}
 		status := m.MaintenanceStatus()
 		if status.Running && status.Address != "" {

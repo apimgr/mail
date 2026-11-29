@@ -60,9 +60,15 @@ complete. Health output never includes the filesystem paths used by either
 provider.
 
 The scheduler has persistent task definitions and execution history, catch-up
-handling, and a configurable timezone and per-task schedules. Database and
-self-health probes run, and token cleanup removes expired CAPTCHA challenges
-from `server.db`. CAPTCHA issuance and verification, including simple,
+handling, a configurable timezone, per-task schedules, and per-task execution
+deadlines (one hour by default). When the Tor executable is available, the
+`tor_health` task runs every 10 minutes and restarts Tor if it is not running
+or its configured outbound circuit is not established. When I2P is enabled,
+`i2p_health` checks its provider every 10 minutes and restarts it after an
+error or missing provider. Database and self-health probes run; token cleanup
+removes expired CAPTCHA challenges and applies the configured owner idle purge.
+Log rotation, disk-space checks, security-report cleanup, and PGP keyserver
+retry are implemented. CAPTCHA issuance and verification, including simple,
 reCAPTCHA, and hCaptcha flows, are not yet implemented. Backup, GeoIP,
-certificate, log-rotation, and other scheduled maintenance providers are
-unavailable; see the project backlog for the current inventory.
+certificate, CVE, and blocklist providers remain unavailable; see the project
+backlog for the current inventory.

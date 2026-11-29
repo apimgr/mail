@@ -126,6 +126,66 @@ func TestI2PHealthTaskIsNotRegisteredWithoutEnabledProviderHandler(t *testing.T)
 	}
 }
 
+func TestTorHealthHandlerRegistersAfterSchedulerStart(t *testing.T) {
+	s, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.started = true
+	s.mu.Unlock()
+	called := false
+	if err := s.SetTorHealthHandler(func(context.Context) error {
+		called = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task := s.tasks["tor_health"]
+	if task == nil || !task.Enabled || task.Schedule != "@every 10m" {
+		t.Fatalf("Tor health task = %#v, want enabled task every 10 minutes", task)
+	}
+	s.runTask(task)
+	if !called {
+		t.Fatal("Tor health handler was not invoked")
+	}
+	if err := s.SetTorHealthHandler(func(context.Context) error { return nil }); err == nil {
+		t.Fatal("duplicate Tor health handler was accepted")
+	}
+}
+
+func TestTorHealthHandlerRegistersBeforeSchedulerStart(t *testing.T) {
+	s, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetTorHealthHandler(func(context.Context) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	s.Start()
+	t.Cleanup(s.Stop)
+	registered := false
+	for _, state := range s.TaskStates() {
+		if state.ID == "tor_health" {
+			registered = true
+		}
+	}
+	if !registered {
+		t.Fatal("Tor health task was not registered at scheduler startup")
+	}
+}
+
+func TestTorHealthTaskIsNotRegisteredWithoutTorHandler(t *testing.T) {
+	s, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.registerBuiltInTasks()
+	if _, ok := s.tasks["tor_health"]; ok {
+		t.Fatal("Tor health task registered without an available Tor handler")
+	}
+}
+
 func TestPGPKeyserverRetryHandlerConfiguration(t *testing.T) {
 	s, err := New(nil)
 	if err != nil {

@@ -50,6 +50,33 @@ func TestRenderConfigUsesIsolatedControlAndHiddenServicePorts(t *testing.T) {
 	}
 }
 
+func TestHasBinaryUsesConfiguredTorExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not expose Unix executable permission bits")
+	}
+	binary := filepath.Join(t.TempDir(), "tor")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manager := New(config.TorConfig{Binary: binary}, nil, nil)
+	if !manager.HasBinary() {
+		t.Fatal("configured executable was not detected")
+	}
+	manager = New(config.TorConfig{Binary: filepath.Join(t.TempDir(), "missing")}, nil, nil)
+	if manager.HasBinary() {
+		t.Fatal("missing configured executable was detected")
+	}
+}
+
+func TestRestartContextHonorsCancellation(t *testing.T) {
+	manager := New(config.TorConfig{}, nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := manager.RestartContext(ctx); err != context.Canceled {
+		t.Fatalf("RestartContext() error = %v, want context.Canceled", err)
+	}
+}
+
 func TestEnforcePrivateFixesExistingModes(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows uses inherited profile ACLs")

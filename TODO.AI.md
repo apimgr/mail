@@ -326,8 +326,9 @@ its implementation is complete and committed.
   `admin_sessions` table creation were removed to match the token-only identity
   model. Fourteen baseline tasks are registered and per-task enabled/schedule
   policy, one-hour-default execution deadlines, and exponential retries are
-  implemented. I2P health registers only when I2P is enabled; Tor health and
-  `ip_block_cleanup` remain missing. Retired PGP key
+  implemented. I2P health registers only when I2P is enabled; Tor health now
+  registers only when its executable is available and restarts unhealthy Tor.
+  `ip_block_cleanup` remains missing. Retired PGP key
   cleanup, configured log rotation, and disk-space monitoring are implemented.
   Disk alerts deduplicate by filesystem volume, repeat at the configured
   interval, and clear after recovery. Log rotation always calculates its
@@ -376,7 +377,7 @@ its implementation is complete and committed.
   verification. Provider release workflows and branch-protection verification
   remain.
 - [ ] Expand the unit, integration, browser, and cross-platform coverage
-  required by AI.md PART 28. The latest wrapped `make test` gate passed with 60.3%
+  required by AI.md PART 28. The latest wrapped `make test` gate passed with 60.4%
   statement coverage; the Docker server/client smoke suite now sets a reserved
   test `DOMAIN` and passed. Tor bootstrap was skipped because the current
   network cannot reach Tor; the suite verified I2P and the app health contract.

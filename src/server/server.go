@@ -329,6 +329,20 @@ func New(cfg *config.Config, db *database.DB, buildDates ...string) *Server {
 
 func (s *Server) SetScheduler(value *scheduler.Scheduler) {
 	s.scheduler = value
+	if value != nil && s.torManager != nil && s.torManager.HasBinary() {
+		if err := value.SetTorHealthHandler(func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			status := s.torManager.Status()
+			if status.Running && (!s.cfg.Server.Tor.UseNetwork || status.CircuitEstablished) {
+				return nil
+			}
+			return s.torManager.RestartContext(ctx)
+		}); err != nil {
+			logger.Warnf("Unable to register Tor health task: %v", err)
+		}
+	}
 	if value != nil && s.cfg != nil && s.cfg.Server.I2P.Enabled && s.i2pManager != nil {
 		if err := value.SetI2PHealthHandler(func(context.Context) error {
 			status := s.i2pManager.Status()
