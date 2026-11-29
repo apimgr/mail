@@ -196,8 +196,12 @@ its implementation is complete and committed.
 - [ ] Complete AI.md PART 16's server-rendered page behavior. The base shell and
   initial home, about, privacy, contact, help, legal, security, preferences,
   health, and API reference status pages now exist. The DPO page now reflects
-  configured DPO/general contact details. The health page shares its
-  runtime result across HTML/text/JSON, and the privacy page now renders its
+  configured DPO/general contact details. The shared public layout, service
+  worker template, manifest, and static assets
+  now use AI.md's `src/server/template/` and `src/server/static/` locations.
+  Per-route page templates and the required shared partial separation are still
+  incomplete. The health page shares its runtime result across HTML/text/JSON,
+  and the privacy page now renders its
   configured data, cookies, retention, tracking, third parties, rights and
   CCPA controls. Built-in collection, usage, and security text now uses the
   six-locale catalog in both the privacy page and the privacy API; the sold-data

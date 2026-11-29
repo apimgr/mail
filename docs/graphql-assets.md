@@ -12,5 +12,5 @@ load executable code from a CDN.
 
 GraphiQL 1.4.7 includes the upstream fix for the XSS issue affecting earlier
 releases. The exact license texts are kept beside the assets under
-`src/server/web/static/vendor/graphiql/`. Recompute checksums when upgrading
+`src/server/static/vendor/graphiql/`. Recompute checksums when upgrading
 any asset.

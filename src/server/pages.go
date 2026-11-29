@@ -29,7 +29,7 @@ import (
 	"github.com/yuin/goldmark"
 )
 
-//go:embed web/templates/*.tmpl web/static/* web/manifest.json web/sw.js.tmpl
+//go:embed template static
 var webAssets embed.FS
 
 type pageSection struct {
@@ -250,7 +250,7 @@ func newPageRenderer() *pageRenderer {
 		"formatCount":    commonformat.Count,
 		"checkClass":     healthCheckClass,
 	}
-	r.templates, r.parseErr = template.New("public").Funcs(funcs).ParseFS(webAssets, "web/templates/*.tmpl")
+	r.templates, r.parseErr = template.New("public").Funcs(funcs).ParseFS(webAssets, "template/layout/public.tmpl")
 	var err error
 	r.catalog, err = i18n.Load()
 	if err != nil && r.parseErr == nil {
@@ -267,7 +267,7 @@ func (r *pageRenderer) templatesForRequest(pathFunc func(string) string) (*templ
 		"formatCount":    commonformat.Count,
 		"checkClass":     healthCheckClass,
 	}
-	return template.New("public").Funcs(funcs).ParseFS(webAssets, "web/templates/*.tmpl")
+	return template.New("public").Funcs(funcs).ParseFS(webAssets, "template/layout/public.tmpl")
 }
 
 func (p *pageRenderer) translate(lang, key string) string {
@@ -1063,7 +1063,7 @@ func (s *Server) handleStaticAsset(w http.ResponseWriter, r *http.Request) {
 		s.handleNotFound(w, r)
 		return
 	}
-	data, err := fs.ReadFile(webAssets, "web/static/"+assetPath)
+	data, err := fs.ReadFile(webAssets, "static/"+assetPath)
 	if err != nil {
 		s.handleNotFound(w, r)
 		return
@@ -1089,7 +1089,7 @@ func (s *Server) handleStaticAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
-	data, err := fs.ReadFile(webAssets, "web/manifest.json")
+	data, err := fs.ReadFile(webAssets, "static/manifest.json")
 	if err != nil {
 		s.handleNotFound(w, r)
 		return
@@ -1141,7 +1141,7 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
-	data, err := fs.ReadFile(webAssets, "web/sw.js.tmpl")
+	data, err := fs.ReadFile(webAssets, "template/page/sw.js.tmpl")
 	if err != nil {
 		renderFallbackError(w, r, http.StatusInternalServerError)
 		return
