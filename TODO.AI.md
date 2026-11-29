@@ -200,8 +200,8 @@ its implementation is complete and committed.
   worker template, manifest, and static assets
   now use AI.md's `src/server/template/` and `src/server/static/` locations.
   Shared head, script, navigation, header, and footer partials are implemented;
-  dedicated home, About, Privacy, Terms, DPO, security policy and thanks, health,
-  and themed error page templates are implemented, while other page content
+  dedicated home, About, Privacy, Terms, Contact, Security Overview and detail,
+  DPO, health, and themed error page templates are implemented, while other page content
   remains in the generic layout and still needs per-route templates. The health
   page shares its runtime result across HTML/text/JSON, and the privacy page renders its
   configured data, cookies, retention, tracking, third parties, rights and

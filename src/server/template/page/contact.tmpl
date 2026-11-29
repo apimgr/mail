@@ -1,0 +1,56 @@
+{{define "page.contact"}}{{template "partial.sections" .}}
+      {{if .ContactForm}}
+      <section class="section-card" aria-labelledby="security-report-form-title">
+        <h2 id="security-report-form-title">{{t .Lang "security.report.form.title"}}</h2>
+        {{if .ContactForm.Error}}<p class="alert alert-error" role="alert">{{t .Lang .ContactForm.Error}}</p>{{end}}
+        <form method="post" action="{{path "/server/contact"}}">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="type" value="security">
+          <input type="hidden" name="security_id" value="{{.ContactForm.SecurityID}}">
+          <input type="hidden" name="form_token" value="{{.ContactForm.FormToken}}">
+          <label for="report-name">{{t .Lang "security.report.name"}} <span>{{t .Lang "form.required"}}</span></label><input id="report-name" name="name" maxlength="100" autocomplete="name" required>
+          <label for="report-email">{{t .Lang "security.report.email"}} <span>{{t .Lang "form.required"}}</span></label><input id="report-email" name="email" type="email" maxlength="254" autocomplete="email" required>
+          <label for="report-gpg">{{t .Lang "security.report.gpg"}} <span>{{t .Lang "form.optional"}}</span></label><textarea id="report-gpg" name="researcher_gpg" maxlength="16384"></textarea>
+          <label for="report-component">{{t .Lang "security.report.component"}} <span>{{t .Lang "form.required"}}</span></label><input id="report-component" name="component" list="report-components" maxlength="255" required><datalist id="report-components"><option value="API"><option value="Web interface" label="{{t .Lang "security.report.component.web"}}"><option value="CLI"><option value="Postfix"><option value="Dovecot"><option value="SpamAssassin"><option value="Rspamd"><option value="ClamAV"><option value="OpenDKIM"><option value="Other" label="{{t .Lang "security.report.component.other"}}"></datalist>
+          <label for="report-url">{{t .Lang "security.report.url"}} <span>{{t .Lang "form.optional"}}</span></label><input id="report-url" name="reported_url" type="url" maxlength="2048">
+          <label for="report-severity">{{t .Lang "security.report.severity"}} <span>{{t .Lang "form.required"}}</span></label><select id="report-severity" name="severity" required><option value="critical">{{t .Lang "security.report.severity.critical"}}</option><option value="high">{{t .Lang "security.report.severity.high"}}</option><option value="medium">{{t .Lang "security.report.severity.medium"}}</option><option value="low">{{t .Lang "security.report.severity.low"}}</option><option value="informational">{{t .Lang "security.report.severity.informational"}}</option></select>
+          <label for="report-summary">{{t .Lang "security.report.summary"}} <span>{{t .Lang "form.required"}}</span></label><input id="report-summary" name="summary" maxlength="200" required>
+          <label for="report-steps">{{t .Lang "security.report.steps"}} <span>{{t .Lang "form.required"}}</span></label><textarea id="report-steps" name="steps" maxlength="10000" required></textarea>
+          <label for="report-impact">{{t .Lang "security.report.impact"}} <span>{{t .Lang "form.required"}}</span></label><textarea id="report-impact" name="impact" maxlength="5000" required></textarea>
+          <label for="report-fix">{{t .Lang "security.report.fix"}} <span>{{t .Lang "form.optional"}}</span></label><textarea id="report-fix" name="suggested_fix" maxlength="5000"></textarea>
+          <label><input type="checkbox" name="cve_requested"> {{t .Lang "security.report.cve"}}</label>
+          <label for="report-days">{{t .Lang "security.report.disclosure"}}</label><input id="report-days" name="disclosure_days" type="number" min="1" max="365" value="90">
+          <label for="report-credit">{{t .Lang "security.report.credit"}} <span>{{t .Lang "form.required"}}</span></label><select id="report-credit" name="credit_preference" required><option value="name">{{t .Lang "security.report.credit.name"}}</option><option value="handle">{{t .Lang "security.report.credit.handle"}}</option><option value="no">{{t .Lang "security.report.credit.no"}}</option><option value="anonymous">{{t .Lang "security.report.credit.anonymous"}}</option></select>
+          <label for="report-handle">{{t .Lang "security.report.credit_handle"}}</label><input id="report-handle" name="credit_handle" maxlength="100">
+          <label><input type="checkbox" name="agreement" required> {{t .Lang "security.report.agreement"}} <span>{{t .Lang "form.required"}}</span></label>
+          <div class="honeypot" aria-hidden="true"><label for="report-website">Website</label><input id="report-website" name="website" tabindex="-1" autocomplete="off"></div>
+          <input type="hidden" name="captcha_id" value="{{.ContactForm.CaptchaID}}">
+          <label for="report-captcha">{{t .Lang "security.report.captcha"}}: {{.ContactForm.CaptchaQuestion}} <span>{{t .Lang "form.required"}}</span></label><input id="report-captcha" name="captcha_answer" inputmode="numeric" required>
+          <input type="hidden" name="step" value="submit">
+          <button class="btn-primary" type="submit">{{t .Lang "security.report.review"}}</button>
+        </form>
+      </section>
+      {{end}}
+      {{if .SecurityReview}}
+      <section class="section-card" aria-labelledby="security-report-review-title">
+        <h2 id="security-report-review-title">{{t .Lang "security.report.review.title"}}</h2>
+        <dl><dt>{{t .Lang "security.report.summary"}}</dt><dd>{{.SecurityReview.Summary}}</dd><dt>{{t .Lang "security.report.component"}}</dt><dd>{{.SecurityReview.Component}}</dd><dt>{{t .Lang "security.report.severity"}}</dt><dd>{{.SecurityReview.Severity}}</dd>{{if .SecurityReview.ReportedURL}}<dt>{{t .Lang "security.report.url"}}</dt><dd>{{.SecurityReview.ReportedURL}}</dd>{{end}}</dl>
+        <form method="post" action="{{path "/server/contact"}}">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="type" value="security"><input type="hidden" name="security_id" value="{{.SecurityReview.SecurityID}}"><input type="hidden" name="review_token" value="{{.SecurityReview.ReviewToken}}"><input type="hidden" name="step" value="confirm">
+          <div class="honeypot" aria-hidden="true"><label for="review-website">Website</label><input id="review-website" name="website" tabindex="-1" autocomplete="off"></div>
+          <label><input type="checkbox" name="confirmed" required> {{t .Lang "security.report.confirm"}} <span>{{t .Lang "form.required"}}</span></label>
+          <button class="btn-primary" type="submit">{{t .Lang "security.report.submit"}}</button>
+        </form>
+      </section>
+      {{end}}
+      {{if .ContactNotice}}
+      <p class="alert alert-info" role="status">{{if eq .ContactNotice "contact.received"}}{{t .Lang .ContactNotice}} <strong>{{.ContactTrackingID}}</strong>.{{else}}{{t .Lang .ContactNotice}}{{end}}</p>
+      {{end}}
+      {{if .SecurityReport}}
+      <section class="section-card" aria-labelledby="security-report-status-title">
+        <h2 id="security-report-status-title">{{t .Lang "security.report.status.title"}}</h2>
+        <dl><dt>{{t .Lang "security.report.status.id"}}</dt><dd>{{.SecurityReport.TrackingID}}</dd><dt>{{t .Lang "security.report.status.state"}}</dt><dd>{{t .Lang (printf "security.report.status.%s" .SecurityReport.Status)}}</dd><dt>{{t .Lang "security.report.status.severity"}}</dt><dd>{{.SecurityReport.Severity}}</dd><dt>{{t .Lang "security.report.status.comment"}}</dt><dd>{{.SecurityReport.ResearcherComment}}</dd>{{if .SecurityReport.DisclosureDate}}<dt>{{t .Lang "security.report.status.date"}}</dt><dd><time>{{.SecurityReport.DisclosureDate}}</time></dd>{{end}}</dl>
+      </section>
+      {{end}}
+{{end}}

@@ -1383,6 +1383,10 @@ func pageTemplateFor(path, titleKey string) string {
 		return "page.about"
 	case "/server/privacy":
 		return "page.privacy"
+	case "/server/contact":
+		return "page.contact"
+	case "/server/security":
+		return "page.security"
 	case "/server/terms":
 		return "page.terms"
 	case "/server/dpo":

@@ -1,0 +1,15 @@
+{{define "page.security"}}{{template "partial.sections" .}}
+      {{if .SecurityExpires}}
+      <section class="section-card" aria-labelledby="security-expires-title">
+        <h2 id="security-expires-title">{{t .Lang "security.expires"}}</h2>
+        <p><time datetime="{{.SecurityExpires}}">{{.SecurityExpires}}</time></p>
+      </section>
+      {{end}}
+      {{if .SecurityEncryptionURL}}
+      <section class="section-card" aria-labelledby="security-encryption-title">
+        <h2 id="security-encryption-title">{{t .Lang "security.encryption"}}</h2>
+        <p><a href="{{.SecurityEncryptionURL}}">{{t .Lang "security.encryption.key"}}</a></p>
+        <p><strong>{{t .Lang "security.fingerprint"}}</strong> <code>{{.SecurityFingerprint}}</code></p>
+      </section>
+      {{end}}
+{{end}}
