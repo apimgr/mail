@@ -335,8 +335,11 @@ its implementation is complete and committed.
   earlier local-time scheduling while preserving eligible catch-up runs. Retry
   attempts now persist with task state and restore when the configured schedule
   matches.
-  Owner idle purge and functional providers for certificate, GeoIP, blocklist,
-  CVE, and daily/hourly backups remain incomplete.
+  Configured owner idle purge now removes only non-system owners beyond the
+  retention threshold when they have no resources; resource counts are shared
+  with token management and token cleanup tests cover the behavior. Functional
+  providers for certificate, GeoIP, blocklist, CVE, and daily/hourly backups
+  remain incomplete.
 
 ## Build, packaging, and release
 
