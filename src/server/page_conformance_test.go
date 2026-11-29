@@ -20,6 +20,9 @@ func TestRegisteredPageHTMLConformance(t *testing.T) {
 		}
 		routes[route.Path] = true
 		if route.Rendered {
+			if templateName := pageTemplateFor(route.Path, route.TitleKey); templateName == "" {
+				t.Errorf("rendered route %q has no dedicated page template", route.Path)
+			}
 			paths = append(paths, route.Path)
 		}
 	}
