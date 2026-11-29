@@ -330,7 +330,10 @@ its implementation is complete and committed.
   because the scheduler is not given their feature state. Retired PGP key
   cleanup, configured log rotation, and disk-space monitoring are implemented.
   Disk alerts deduplicate by filesystem volume, repeat at the configured
-  interval, and clear after recovery. Retry attempts are still in-memory.
+  interval, and clear after recovery. Log rotation always calculates its
+  schedule in UTC and rejects stale persisted future timestamps produced by
+  earlier local-time scheduling while preserving eligible catch-up runs. Retry
+  attempts are still in-memory.
   Owner idle purge and functional providers for certificate, GeoIP, blocklist,
   CVE, and daily/hourly backups remain incomplete.
 
