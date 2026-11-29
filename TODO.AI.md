@@ -370,10 +370,12 @@ its implementation is complete and committed.
   five providers; `act --list` accepts every GitHub workflow, the CI action-pin
   policy is locally verified, and ShellCheck passes. The artifact assertion
   now checks for eight server and eight CLI binaries. Hosted CI, Devel Build,
-  and Docker runs for commit `ea0b1e6b8aba` are in progress; provider release
-  workflows and branch-protection verification remain.
+  and Docker runs for commits `ea0b1e6b8aba` and `38340712232b` completed
+  successfully; post-push checks for the latest code commit still need
+  verification. Provider release workflows and branch-protection verification
+  remain.
 - [ ] Expand the unit, integration, browser, and cross-platform coverage
-  required by AI.md PART 28. The latest wrapped `make test` gate passed with 60.1%
+  required by AI.md PART 28. The latest wrapped `make test` gate passed with 60.4%
   statement coverage; the Docker server/client smoke suite now sets a reserved
   test `DOMAIN` and passed. Tor bootstrap was skipped because the current
   network cannot reach Tor; the suite verified I2P and the app health contract.
