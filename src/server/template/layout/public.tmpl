@@ -27,37 +27,10 @@
       {{template "page.security-thanks" .}}
       {{else if eq .PageTemplate "page.error"}}
       {{template "page.error" .}}
+      {{else if eq .PageTemplate "page.privacy"}}
+      {{template "page.privacy" .}}
       {{else}}
-      {{if .Privacy}}
-      <article>
-        <p class="last-updated">{{t .Lang "privacy.last_updated"}}: <time>{{.Privacy.LastUpdated}}</time></p>
-        <section class="section-card" id="summary" aria-labelledby="summary-title"><h2 id="summary-title">{{t .Lang "privacy.summary"}}</h2><ul>
-          <li>🔒 <strong>{{t .Lang "privacy.stored.title"}}</strong><p>{{if .Privacy.StoredOnServer}}{{t .Lang "privacy.stored.yes"}}{{else}}{{t .Lang "privacy.stored.no"}}{{end}}</p></li>
-          {{if .Privacy.DataSold}}<li class="feature-disabled">⚠️ <strong>{{t .Lang "privacy.sold.title"}}</strong><p>{{t .Lang "privacy.sold.body"}} <a href="#ccpa-opt-out">{{t .Lang "privacy.sold.optout"}}</a>.</p></li>{{else}}<li>🚫 <strong>{{t .Lang "privacy.not_sold.title"}}</strong><p>{{t .Lang "privacy.not_sold.notice"}}</p></li>{{end}}
-          <li>🎛️ <strong>{{t .Lang "privacy.control.title"}}</strong><p>{{t .Lang "privacy.control.body"}}</p></li>
-        </ul></section>
-        <section class="section-card" id="cookies" aria-labelledby="cookies-title"><h2 id="cookies-title">{{t .Lang "privacy.cookies.title"}}</h2><p>{{t .Lang "privacy.cookies.body"}}</p>
-          <h3>{{t .Lang "privacy.cookies.essential"}}</h3><p>{{.Privacy.Essential.Description}}</p>
-          <h3>{{t .Lang "privacy.cookies.preferences"}}</h3><p>{{.Privacy.Preferences.Description}}</p>
-          <h3>{{t .Lang "privacy.cookies.analytics"}}</h3>{{if .Privacy.TrackingTypeName}}<p>{{.Privacy.Analytics.Description}}</p><p>{{t .Lang "privacy.analytics.use"}} <strong>{{.Privacy.TrackingTypeName}}</strong>.</p>{{else}}<p>{{t .Lang "privacy.analytics.disabled"}}</p>{{end}}
-          <p><a class="btn btn-secondary" href="{{path "/server/preferences#privacy"}}">{{t .Lang "privacy.cookies.manage"}}</a></p>
-        </section>
-        <section class="section-card" id="data-collection" aria-labelledby="data-collection-title"><h2 id="data-collection-title">{{t .Lang "privacy.collection.title"}}</h2><p>{{.Privacy.DataCollection}}</p></section>
-        <section class="section-card" id="data-usage" aria-labelledby="data-usage-title"><h2 id="data-usage-title">{{t .Lang "privacy.usage.title"}}</h2>{{.Privacy.DataUsage}}</section>
-        <section class="section-card" id="data-security" aria-labelledby="data-security-title"><h2 id="data-security-title">{{t .Lang "privacy.security.title"}}</h2><p>{{.Privacy.DataSecurity}}</p></section>
-        <section class="section-card" id="data-storage" aria-labelledby="data-storage-title"><h2 id="data-storage-title">{{t .Lang "privacy.storage.title"}}</h2>
-          <p>{{if .Privacy.StoredOnServer}}{{t .Lang "privacy.storage.yes"}}{{else}}{{t .Lang "privacy.storage.no"}}{{end}}</p>
-          <h3>{{t .Lang "privacy.sharing.title"}}</h3><ul>{{range .Privacy.Sharing}}<li><strong>{{.Condition}}:</strong> {{.When}} — {{.Data}}</li>{{else}}<li>{{t .Lang "privacy.sharing.empty"}}</li>{{end}}</ul>
-          {{if .Privacy.DataSold}}<p>{{t .Lang "privacy.sold.disclaimer"}} <a href="#ccpa-opt-out">{{t .Lang "privacy.ccpa.optout"}}</a>.</p>{{else}}<p>{{t .Lang "privacy.not_sold.disclaimer"}}</p>{{end}}
-        </section>
-        <section class="section-card" id="data-retention" aria-labelledby="data-retention-title"><h2 id="data-retention-title">{{t .Lang "privacy.retention.title"}}</h2><p>{{.Privacy.Retention}}</p></section>
-        <section class="section-card" id="third-parties" aria-labelledby="third-parties-title"><h2 id="third-parties-title">{{t .Lang "privacy.third_party.title"}}</h2>{{if .Privacy.Services}}<div class="table-wrapper"><table class="data-table"><thead><tr><th>{{t .Lang "privacy.third_party.service"}}</th><th>{{t .Lang "privacy.third_party.purpose"}}</th><th>{{t .Lang "privacy.third_party.data"}}</th><th>{{t .Lang "privacy.third_party.policy"}}</th></tr></thead><tbody>{{range .Privacy.Services}}<tr><td>{{.Name}}</td><td>{{.Purpose}}</td><td>{{.DataSent}}</td><td>{{if .PolicyURL}}<a href="{{.PolicyURL}}" target="_blank" rel="noopener noreferrer">{{t $.Lang "privacy.third_party.view_policy"}}</a>{{end}}</td></tr>{{end}}</tbody></table></div>{{else}}<p><strong>{{t .Lang "privacy.third_party.empty"}}</strong></p>{{if .Privacy.TrackingTypeName}}<p>{{t .Lang "privacy.third_party.analytics"}} {{.Privacy.TrackingTypeName}}.</p>{{end}}{{end}}</section>
-        <section class="section-card" id="your-rights" aria-labelledby="your-rights-title"><h2 id="your-rights-title">{{t .Lang "privacy.rights.title"}}</h2><p>{{t .Lang "privacy.rights.body"}}</p><ul>{{if .Privacy.ExportAvailable}}<li>{{t .Lang "privacy.rights.export"}}</li>{{end}}{{if .Privacy.DeleteAvailable}}<li>{{t .Lang "privacy.rights.delete"}}</li>{{end}}<li><a href="{{path "/server/preferences#privacy"}}">{{t .Lang "privacy.cookies.manage"}}</a></li></ul></section>
-        {{if .Privacy.DataSold}}<section class="section-card" id="ccpa-opt-out" aria-labelledby="ccpa-opt-out-title"><h2 id="ccpa-opt-out-title">{{t .Lang "privacy.ccpa.title"}}</h2><h3>{{t .Lang "privacy.ccpa.do_not_sell"}}</h3><p>{{t .Lang "privacy.ccpa.body"}}</p>{{if .Privacy.CCPAOptOut}}<p role="status">{{t .Lang "privacy.ccpa.opted_out"}}</p><form method="post" action="{{path "/server/ccpa"}}"><input type="hidden" name="csrf_token" value="{{.Privacy.CSRFToken}}"><input type="hidden" name="choice" value="opt-in"><button type="submit">{{t .Lang "privacy.ccpa.opt_in"}}</button></form>{{else}}<form method="post" action="{{path "/server/ccpa"}}"><input type="hidden" name="csrf_token" value="{{.Privacy.CSRFToken}}"><input type="hidden" name="choice" value="opt-out"><button type="submit">{{t .Lang "privacy.ccpa.optout"}}</button></form>{{end}}<p>{{t .Lang "privacy.ccpa.essential"}}</p></section>{{end}}
-        {{if .Privacy.ExtensionHTML}}<section class="section-card" id="operator-extension" aria-labelledby="operator-extension-title"><h2 id="operator-extension-title">{{t .Lang "privacy.additional.title"}}</h2>{{.Privacy.ExtensionHTML}}</section>{{end}}
-        <section class="section-card" id="contact" aria-labelledby="contact-title"><h2 id="contact-title">{{t .Lang "privacy.contact.title"}}</h2>{{if .Privacy.DPOEmail}}<p>{{if .Privacy.DPOName}}{{.Privacy.DPOName}}: {{end}}<a href="mailto:{{.Privacy.DPOEmail}}">{{.Privacy.DPOEmail}}</a></p>{{else}}<p>{{t .Lang "privacy.contact.inquiry"}} <a href="{{path "/server/security"}}">{{t .Lang "privacy.contact.security"}}</a>.</p>{{end}}<p><a href="{{path "/server/dpo"}}">{{t .Lang "privacy.contact.dpo"}}</a></p></section>
-      </article>
-      {{end}}
+
       {{if .Help}}<article><section class="section-card" aria-labelledby="help-content-title"><h2 id="help-content-title">{{t .Lang "page.help.title"}}</h2>{{.Help.HTML}}</section><section class="section-card" aria-labelledby="help-more-title"><h2 id="help-more-title">{{t .Lang "help.more.title"}}</h2><ul class="hub-list">{{range .Help.Pages}}<li><a class="hub-link" href="{{path .Path}}"><span class="hub-title">{{t $.Lang .TitleKey}}</span><span class="hub-desc">{{t $.Lang .DescriptionKey}}</span></a></li>{{end}}</ul></section></article>{{end}}
       {{if .MCPHelp}}
       <article class="mcp-help">
