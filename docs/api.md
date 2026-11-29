@@ -79,8 +79,8 @@ discovery endpoints use that prefix; API paths below are shown without it.
 | `GET` | `/api/v1/stats/spam` | Accepts the same `period` values (default `30d`); returns spam/virus counts, aggregation granularity, and the UTC start time. Requires the operator Bearer token. |
 | `GET` | `/api/v1/stats/queue` | Returns `queued_messages`, `queued_size_bytes`, and `by_state` for messages still queued that arrived within the requested `period` (`24h`, `7d`, `30d`, `90d`, or `365d`; defaults to `30d`). `since` identifies the UTC start time. Requires the operator Bearer token. |
 | `GET` | `/api/v1/logs/{component}` | Lists sanitized log entries for `server`, `error`, `access`, `audit`, `security`, or `debug`. Requires operator Bearer authorization. |
-| `GET` | `/api/v1/services` | Lists supported mail components with detected status; operator Bearer authorization is required. |
-| `GET` | `/api/v1/services/{service}` | Returns one supported mail component's detected status; operator Bearer authorization is required. |
+| `GET` | `/api/v1/services` | Lists supported mail components with detected status and available running/enabled, PID, uptime, version, executable, and package details; operator Bearer authorization is required. Host service managers may omit process fields they cannot report. |
+| `GET` | `/api/v1/services/{service}` | Returns one supported mail component's detected status and available running/enabled, PID, uptime, version, executable, and package details; operator Bearer authorization is required. Host service managers may omit process fields they cannot report. |
 | `GET` | `/api/v1/health` | Returns mail component status and installed/running/stopped/unknown counts; operator Bearer authorization is required. |
 | `POST` | `/api/v1/services/{service}/operations` | Accepts `{"operation":"start|stop|restart|reload"}` and returns the operation plus refreshed service status. Requires the operator Bearer token. Unsupported service managers and missing services return explicit errors. |
 | `GET` | `/api/healthz` | Direct versionless health alias; JSON by explicit `Accept`, plain text for non-interactive clients. |

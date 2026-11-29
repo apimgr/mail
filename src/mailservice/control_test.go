@@ -73,6 +73,36 @@ func TestServiceUnitAndPIDParsing(t *testing.T) {
 	}
 }
 
+func TestProcessUptimeUsesExactPIDAndRejectsInvalidResults(t *testing.T) {
+	called := false
+	got := processUptime(context.Background(), 1234, func(_ context.Context, command string, args ...string) (string, error) {
+		called = true
+		if command != "ps" || !reflect.DeepEqual(args, []string{"-o", "etime=", "-p", "1234"}) {
+			t.Fatalf("process uptime probe = %q %v", command, args)
+		}
+		return "  1-02:03:04\n", nil
+	})
+	if !called || got != "1-02:03:04" {
+		t.Fatalf("processUptime() = %q, called=%v", got, called)
+	}
+	if got := processUptime(context.Background(), 0, func(context.Context, string, ...string) (string, error) {
+		t.Fatal("zero PID triggered a process probe")
+		return "", nil
+	}); got != "" {
+		t.Fatalf("zero-PID uptime = %q", got)
+	}
+	if got := processUptime(context.Background(), 1234, func(context.Context, string, ...string) (string, error) {
+		return strings.Repeat("x", 33), nil
+	}); got != "" {
+		t.Fatalf("oversized uptime = %q", got)
+	}
+	if got := processUptime(context.Background(), 1234, func(context.Context, string, ...string) (string, error) {
+		return "not-an-uptime", nil
+	}); got != "" {
+		t.Fatalf("invalid uptime = %q", got)
+	}
+}
+
 func TestComponentVersionUsesServiceSpecificBoundedProbes(t *testing.T) {
 	tests := []struct {
 		component string

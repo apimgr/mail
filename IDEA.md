@@ -89,8 +89,9 @@ The product-level record fields are:
 - **Queue entry:** Postfix queue ID, size, sender, recipients, arrival time,
   state, and delivery reason. It is read-only except for supported queue
   actions.
-- **Service status:** component name, running/enabled flags, PID, uptime, and
-  version.
+- **Service status:** component name, running/enabled flags, PID and uptime
+  while running when the host service manager reports them, and version when
+  the component supports a bounded version probe.
 - **Mail statistics:** period, sent/received/bounced/rejected counts,
   spam/virus blocked counts, and current queue size.
 

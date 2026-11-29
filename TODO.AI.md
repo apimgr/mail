@@ -307,7 +307,8 @@ its implementation is complete and committed.
   service-manager operations now exist for supported Linux and FreeBSD hosts;
   package-name mappings cover Alpine, Debian-family, RHEL-family, and FreeBSD.
   Bounded service-specific version probes now cover the components with known
-  commands; broader platform coverage, per-service health probes, and
+  commands; service status includes process IDs and uptime when the host
+  manager exposes them. Broader platform coverage, per-service health probes, and
   end-to-end control verification remain.
 - [ ] Implement virtual/system users, forwards, transports, queue operations,
   and configuration validation. Operator-only virtual mailbox CRUD/password/

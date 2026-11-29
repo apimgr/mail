@@ -85,8 +85,10 @@ Deployments under a URL prefix can set `server.baseurl` or `--baseurl`; trusted
 reverse-proxy prefix headers take precedence and are used for pages, forms,
 assets, discovery links, and the service worker.
 Mail APIs are operator-protected and cover domains, DNS/DKIM, virtual
-mailboxes, aliases, forwarding, Postfix queue operations, sanitized log reads, service management,
-and delivery, spam/virus, and period-based queue statistics. The contact form accepts security reports and stores encrypted
+mailboxes, aliases, forwarding, Postfix queue operations, sanitized log reads,
+and delivery, spam/virus, and period-based queue statistics. Service status
+includes running/enabled state, PID, uptime, and version when the host exposes
+those details. The contact form accepts security reports and stores encrypted
 report data. Operators can list, inspect, update triage, and export stored
 ciphertext. Reports are emailed encrypted to the configured security contact,
 using an AES-256-GCM attachment when no project PGP key is available; status

@@ -131,10 +131,14 @@ func inspectComponent(manager serviceManager, component Component) Component {
 			}
 		}
 	case "openrc":
-		_, err := runCommand(ctx, "rc-service", unit, "status")
+		output, err := runCommand(ctx, "rc-service", unit, "status")
 		running := err == nil
 		component.Running = &running
 		component.Status = statusName(running)
+		component.PID = parsePID(output)
+		if running {
+			component.Uptime = processUptime(ctx, component.PID, runCommand)
+		}
 		if output, err := runCommand(ctx, "rc-update", "show", "-v"); err == nil {
 			value := strings.Contains(output, unit)
 			component.Enabled = &value
@@ -145,6 +149,9 @@ func inspectComponent(manager serviceManager, component Component) Component {
 		component.Running = &running
 		component.Status = statusName(running)
 		component.PID = parsePID(output)
+		if running {
+			component.Uptime = processUptime(ctx, component.PID, runCommand)
+		}
 		if manager.name == "freebsd" {
 			if output, err := runCommand(ctx, "sysrc", "-n", unit+"_enable"); err == nil {
 				value := strings.EqualFold(strings.TrimSpace(output), "yes")
@@ -193,6 +200,7 @@ func statusName(running bool) string {
 }
 
 var processIDPattern = regexp.MustCompile(`(?i)pid\s+([0-9]+)`)
+var processElapsedPattern = regexp.MustCompile(`^(?:[0-9]+-)?[0-9]+:[0-9]{2}:[0-9]{2}$|^[0-9]+:[0-9]{2}$`)
 
 func parsePID(output string) int {
 	match := processIDPattern.FindStringSubmatch(output)
@@ -200,6 +208,21 @@ func parsePID(output string) int {
 		return 0
 	}
 	value, _ := strconv.Atoi(match[1])
+	return value
+}
+
+func processUptime(ctx context.Context, pid int, runner func(context.Context, string, ...string) (string, error)) string {
+	if pid <= 0 {
+		return ""
+	}
+	output, err := runner(ctx, "ps", "-o", "etime=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return ""
+	}
+	value := strings.TrimSpace(output)
+	if len(value) > 32 || !processElapsedPattern.MatchString(value) {
+		return ""
+	}
 	return value
 }
 

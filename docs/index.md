@@ -39,7 +39,8 @@ database-aware health and application metadata routes:
 - `GET /api/autodiscover` and `/api/v1` for API and CLI discovery
 - `GET /cli/binaries/{project}-cli-{os}-{arch}` for checksum-verified CLI downloads
 - `GET /api/v1/services` and `/api/v1/services/{service}` (operator token)
-- `POST /api/v1/services/{service}/{start|stop|restart|reload}` (operator token)
+- `POST /api/v1/services/{service}/operations` for start, stop, restart, or
+  reload (operator token)
 - Operator-protected virtual mailbox list/detail/create/update/delete/password
   change and CSV import under `/api/v1/users`
 - Operator-protected domain list/detail/CRUD/DNS/DKIM and alias list/create/delete
