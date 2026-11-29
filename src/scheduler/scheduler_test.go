@@ -517,6 +517,51 @@ func TestRegisterTaskRestoresPersistedRetryAttempt(t *testing.T) {
 	}
 }
 
+func TestTokenCleanupAppliesConfiguredOwnerIdlePurge(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Database.Driver = "sqlite"
+	cfg.Database.Name = filepath.Join(t.TempDir(), "token-cleanup.db")
+	db, err := database.Connect(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatal(err)
+	}
+	ownerID, err := db.CreateOwnerPrimaryToken(context.Background(), strings.Repeat("a", 64), "own_abcdefgh", "1001", "encrypted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ServerDB.Exec(`UPDATE owners SET last_seen_at = ? WHERE id = ?`, time.Now().UTC().Add(-31*24*time.Hour).Unix(), ownerID); err != nil {
+		t.Fatal(err)
+	}
+	s, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.taskTokenCleanup(context.Background()); err != nil {
+		t.Fatalf("token cleanup with default purge setting: %v", err)
+	}
+	var exists bool
+	if err := db.ServerReadDB.QueryRow(`SELECT EXISTS(SELECT 1 FROM owners WHERE id = ?)`, ownerID).Scan(&exists); err != nil || !exists {
+		t.Fatalf("owner exists after disabled purge = %v, error = %v; want true", exists, err)
+	}
+	if err := s.SetOwnerIdlePurgeDays(30); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.taskTokenCleanup(context.Background()); err != nil {
+		t.Fatalf("token cleanup with configured purge: %v", err)
+	}
+	if err := db.ServerReadDB.QueryRow(`SELECT EXISTS(SELECT 1 FROM owners WHERE id = ?)`, ownerID).Scan(&exists); err != nil || exists {
+		t.Fatalf("owner exists after configured purge = %v, error = %v; want false", exists, err)
+	}
+}
+
 func TestSchedulerUsesConfiguredTimezoneCatchUpAndTaskPolicies(t *testing.T) {
 	backupEnabled := false
 	healthEnabled := false

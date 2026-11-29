@@ -181,7 +181,7 @@ func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		page.LinkedCount = len(page.Linked)
-		page.ResourceCount, err = countOwnerResources(r.Context(), s.db.ServerReadDB, identity.OwnerID)
+		page.ResourceCount, err = s.db.CountOwnerResources(r.Context(), identity.OwnerID)
 		if err != nil {
 			page.ErrorKey = "tokens.error.unavailable"
 		}
@@ -400,13 +400,13 @@ func (s *Server) handleWebRevokePrimaryToken(w http.ResponseWriter, r *http.Requ
 		http.Redirect(w, r, tokenPagePath+"?error=validation#revoke-primary", http.StatusSeeOther)
 		return
 	}
-	resources, err := countOwnerResources(r.Context(), s.db.ServerReadDB, identity.OwnerID)
+	resources, err := s.db.CountOwnerResources(r.Context(), identity.OwnerID)
 	if err != nil {
 		http.Redirect(w, r, tokenPagePath+"?error=unavailable", http.StatusSeeOther)
 		return
 	}
 	err = s.db.Write(r.Context(), func(tx *sql.Tx) error {
-		tables, err := ownerResourceTables(tx)
+		tables, err := database.OwnerResourceTables(tx)
 		if err != nil {
 			return err
 		}
@@ -426,69 +426,6 @@ func (s *Server) handleWebRevokePrimaryToken(w http.ResponseWriter, r *http.Requ
 	s.setOwnerCookie(w, r, "", true)
 	w.Header().Set("Clear-Site-Data", `"storage"`)
 	http.Redirect(w, r, tokenPagePath+"?notice=revoked", http.StatusSeeOther)
-}
-
-func ownerResourceTables(tx *sql.Tx) ([]string, error) {
-	rows, err := tx.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('owners','api_tokens')`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var tables []string
-	for rows.Next() {
-		var table string
-		if err := rows.Scan(&table); err != nil {
-			return nil, err
-		}
-		columns, err := tx.Query(`PRAGMA table_info("` + strings.ReplaceAll(table, `"`, `""`) + `")`)
-		if err != nil {
-			return nil, err
-		}
-		found := false
-		for columns.Next() {
-			var cid, notnull, pk int
-			var name, typ string
-			var def sql.NullString
-			if err := columns.Scan(&cid, &name, &typ, &notnull, &def, &pk); err != nil {
-				_ = columns.Close()
-				return nil, err
-			}
-			if name == "owner_id" {
-				found = true
-			}
-		}
-		if err := columns.Close(); err != nil {
-			return nil, err
-		}
-		if found {
-			tables = append(tables, table)
-		}
-	}
-	return tables, rows.Err()
-}
-
-func countOwnerResources(ctx context.Context, db *sql.DB, ownerID string) (int64, error) {
-	if db == nil {
-		return 0, nil
-	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	tables, err := ownerResourceTables(tx)
-	if err != nil {
-		return 0, err
-	}
-	var count int64
-	for _, table := range tables {
-		var n int64
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM "`+strings.ReplaceAll(table, `"`, `""`)+`" WHERE owner_id=?`, ownerID).Scan(&n); err != nil {
-			return 0, err
-		}
-		count += n
-	}
-	return count, nil
 }
 
 func (s *Server) handleWebCreateLinkedToken(w http.ResponseWriter, r *http.Request) {

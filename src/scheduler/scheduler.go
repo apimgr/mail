@@ -34,6 +34,7 @@ type Scheduler struct {
 	config                      config.SchedulerConfig
 	catchUp                     time.Duration
 	securityReportRetentionDays int
+	ownerIdlePurgeDays          int
 	pgpSecurityDir              string
 	pgpKeyservers               []string
 	diskCheck                   diskCheckOptions
@@ -358,6 +359,20 @@ func (s *Scheduler) SetSecurityReportRetention(days int) error {
 		return fmt.Errorf("security report retention must be at least one day")
 	}
 	s.securityReportRetentionDays = days
+	return nil
+}
+
+// SetOwnerIdlePurgeDays configures the optional owner cleanup before startup.
+func (s *Scheduler) SetOwnerIdlePurgeDays(days int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.started {
+		return fmt.Errorf("owner idle purge cannot change after scheduler startup")
+	}
+	if days < 0 {
+		return fmt.Errorf("owner idle purge days cannot be negative")
+	}
+	s.ownerIdlePurgeDays = days
 	return nil
 }
 
@@ -874,6 +889,15 @@ func (s *Scheduler) taskTokenCleanup(ctx context.Context) error {
 		return err
 	}); err != nil {
 		return fmt.Errorf("cleaning expired CAPTCHA challenges: %w", err)
+	}
+	if s.ownerIdlePurgeDays > 0 {
+		removed, err := s.db.PurgeIdleOwners(ctx, s.ownerIdlePurgeDays, time.Now().UTC())
+		if err != nil {
+			return fmt.Errorf("purging idle owners: %w", err)
+		}
+		if removed > 0 {
+			logger.Infof("Purged %d idle owner identities", removed)
+		}
 	}
 	return nil
 }

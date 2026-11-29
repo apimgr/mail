@@ -505,6 +505,72 @@ func TestSchedulerStatePersistenceAndHistory(t *testing.T) {
 	}
 }
 
+func TestPurgeIdleOwnersPreservesResourcesAndSystemOwner(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Database.Driver = "sqlite"
+	cfg.Database.Name = filepath.Join(t.TempDir(), "owners.db")
+	db, err := Connect(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ServerDB.Exec(`CREATE TABLE owner_resources (id INTEGER PRIMARY KEY, owner_id TEXT NOT NULL)`); err != nil {
+		t.Fatal(err)
+	}
+	createOwner := func(hash, last4 string) string {
+		t.Helper()
+		ownerID, err := db.CreateOwnerPrimaryToken(context.Background(), strings.Repeat(hash, 64), "own_abcdefgh", last4, "encrypted")
+		if err != nil {
+			t.Fatalf("create owner: %v", err)
+		}
+		return ownerID
+	}
+
+	oldOwner := createOwner("a", "1001")
+	resourceOwner := createOwner("b", "1002")
+	recentOwner := createOwner("c", "1003")
+	now := time.Date(2026, time.January, 15, 12, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-30 * 24 * time.Hour).Unix()
+	for _, ownerID := range []string{oldOwner, resourceOwner} {
+		if _, err := db.ServerDB.Exec(`UPDATE owners SET last_seen_at = ? WHERE id = ?`, cutoff, ownerID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ServerDB.Exec(`INSERT INTO owner_resources (owner_id) VALUES (?)`, resourceOwner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ServerDB.Exec(`UPDATE owners SET last_seen_at = ? WHERE id = 'system'`, cutoff); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := db.PurgeIdleOwners(context.Background(), 30, now)
+	if err != nil || removed != 1 {
+		t.Fatalf("purged owners = %d, error = %v; want one", removed, err)
+	}
+	for ownerID, wantExists := range map[string]bool{
+		oldOwner: false, resourceOwner: true, recentOwner: true, "system": true,
+	} {
+		var exists bool
+		if err := db.ServerReadDB.QueryRow(`SELECT EXISTS(SELECT 1 FROM owners WHERE id = ?)`, ownerID).Scan(&exists); err != nil {
+			t.Fatal(err)
+		}
+		if exists != wantExists {
+			t.Errorf("owner %q exists = %v, want %v", ownerID, exists, wantExists)
+		}
+	}
+	var orphanedTokens int
+	if err := db.ServerReadDB.QueryRow(`SELECT COUNT(*) FROM api_tokens WHERE owner_id = ?`, oldOwner).Scan(&orphanedTokens); err != nil || orphanedTokens != 0 {
+		t.Fatalf("purged owner's remaining tokens = %d, error = %v", orphanedTokens, err)
+	}
+}
+
 func TestRateLimitCounterPersistence(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Database.Driver = "sqlite"

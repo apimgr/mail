@@ -1730,6 +1730,11 @@ func startServer() int {
 		fmt.Fprintf(os.Stderr, "[ERROR] Scheduler initialization failed: %v\n", err)
 		os.Exit(1)
 	}
+	if err := sched.SetOwnerIdlePurgeDays(cfg.Server.Tokens.IdlePurgeDays); err != nil {
+		logger.Errorf("Could not configure owner idle purge: %v", err)
+		fmt.Fprintf(os.Stderr, "[ERROR] Could not configure owner idle purge: %v\n", err)
+		os.Exit(1)
+	}
 	if err := sched.SetSecurityReportRetention(cfg.Server.Security.Reports.RetentionDays); err != nil {
 		logger.Errorf("Could not configure security report retention: %v", err)
 		fmt.Fprintf(os.Stderr, "[ERROR] Could not configure security report retention: %v\n", err)
