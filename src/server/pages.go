@@ -250,7 +250,8 @@ func newPageRenderer() *pageRenderer {
 		"formatCount":    commonformat.Count,
 		"checkClass":     healthCheckClass,
 	}
-	r.templates, r.parseErr = template.New("public").Funcs(funcs).ParseFS(webAssets, "template/layout/public.tmpl")
+	r.templates, r.parseErr = template.New("public").Funcs(funcs).ParseFS(webAssets,
+		"template/layout/*.tmpl", "template/partial/*.tmpl", "template/partial/public/*.tmpl")
 	var err error
 	r.catalog, err = i18n.Load()
 	if err != nil && r.parseErr == nil {
@@ -267,7 +268,8 @@ func (r *pageRenderer) templatesForRequest(pathFunc func(string) string) (*templ
 		"formatCount":    commonformat.Count,
 		"checkClass":     healthCheckClass,
 	}
-	return template.New("public").Funcs(funcs).ParseFS(webAssets, "template/layout/public.tmpl")
+	return template.New("public").Funcs(funcs).ParseFS(webAssets,
+		"template/layout/*.tmpl", "template/partial/*.tmpl", "template/partial/public/*.tmpl")
 }
 
 func (p *pageRenderer) translate(lang, key string) string {

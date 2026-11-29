@@ -1,69 +1,8 @@
 {{define "public"}}<!doctype html>
 <html lang="{{.Lang}}" dir="{{.Dir}}" {{if .Theme}}data-theme="{{.Theme}}"{{end}}>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="{{t .Lang .DescriptionKey}}">
-  <meta name="robots" content="{{if .NoIndex}}noindex,nofollow{{else}}index,follow{{end}}">
-  <meta name="theme-color" content="#282a36">
-  <meta name="app-baseurl" content="{{.BaseURL}}">
-  <meta name="offline-title" content="{{t .Lang "offline.title"}}">
-  <meta name="offline-heading" content="{{t .Lang "offline.heading"}}">
-  <meta name="offline-message" content="{{t .Lang "offline.message"}}">
-  <meta name="offline-reload" content="{{t .Lang "offline.reload"}}">
-  <title>{{if .Status}}{{t .Lang "app.name"}} - {{t .Lang "health.page.title"}}{{else}}{{t .Lang .TitleKey}} · {{t .Lang "app.name"}}{{end}}</title>
-  {{if .Canonical}}<link rel="canonical" href="{{.Canonical}}">{{end}}
-  <link rel="manifest" href="{{path "/manifest.json"}}">
-  <link rel="icon" href="{{path "/static/icons/mail.svg"}}" type="image/svg+xml">
-  <link rel="stylesheet" href="{{path "/static/css/app.css"}}">
-  {{if .GraphQLEndpoint}}
-  <link rel="stylesheet" href="{{path "/static/vendor/graphiql/graphiql-1.4.7.min.css"}}">
-  <link rel="stylesheet" href="{{path "/static/css/graphql.css"}}">
-  <script src="{{path "/static/vendor/graphiql/react-16.13.1.min.js"}}" defer></script>
-  <script src="{{path "/static/vendor/graphiql/react-dom-16.13.1.min.js"}}" defer></script>
-  <script src="{{path "/static/vendor/graphiql/graphiql-1.4.7.min.js"}}" defer></script>
-  <script src="{{path "/static/js/docs-graphql.js"}}" defer></script>
-  {{end}}
-  {{if .SwaggerEndpoint}}
-  <link rel="stylesheet" href="{{path "/static/vendor/swagger-ui/swagger-ui-5.20.1.css"}}">
-  <link rel="stylesheet" href="{{path "/static/css/swagger.css"}}">
-  <script src="{{path "/static/vendor/swagger-ui/swagger-ui-bundle-5.20.1.js"}}" defer></script>
-  <script src="{{path "/static/vendor/swagger-ui/swagger-ui-standalone-preset-5.20.1.js"}}" defer></script>
-  <script src="{{path "/static/js/docs-swagger.js"}}" defer></script>
-  {{end}}
-  <script src="{{path "/static/app.js"}}" defer></script>
-</head>
+{{template "partial.head" .}}
 <body>
-  <a class="skip-link" href="#main-content">{{t .Lang "skip.main"}}</a>
-  <a class="skip-link" href="#navigation">{{t .Lang "skip.navigation"}}</a>
-  <input class="nav-toggle" type="checkbox" id="nav-toggle" aria-label="{{t .Lang "nav.menu"}}">
-  <header class="site-header">
-    <a class="brand" href="{{path "/"}}">{{t .Lang "app.name"}}</a>
-    <nav id="navigation" class="nav-links" aria-label="{{t .Lang "nav.label"}}">
-      <a href="{{path "/"}}" {{if eq .CurrentPath "/"}}aria-current="page" class="active"{{end}}>{{t .Lang "nav.home"}}</a>
-    </nav>
-    <label class="hamburger" for="nav-toggle" aria-label="{{t .Lang "nav.menu"}}"><span aria-hidden="true">☰</span></label>
-    <div class="header-actions">
-      <a class="preferences-link{{if eq .CurrentPath "/server/preferences"}} active{{end}}" href="{{path "/server/preferences"}}" {{if eq .CurrentPath "/server/preferences"}}aria-current="page"{{end}}>{{t .Lang "nav.preferences"}}</a>
-      {{if not .Preferences}}
-      <form method="post" action="{{path "/server/preferences"}}">
-        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <input type="hidden" name="lang" value="{{if .AutomaticLang}}auto{{else}}{{.Lang}}{{end}}">
-        <input type="hidden" name="theme" value="{{.ThemeNext}}">
-        <button type="submit" aria-label="{{t .Lang (printf "preferences.theme.%s" .ThemeNext)}}">
-          {{if eq .ThemeNext "dark"}}<svg class="theme-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 15.3A8.5 8.5 0 0 1 8.7 3.5 8.5 8.5 0 1 0 20.5 15.3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else}}<svg class="theme-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>{{end}}
-          <span>{{t .Lang (printf "preferences.theme.%s" .ThemeNext)}}</span>
-        </button>
-      </form>
-      {{end}}
-    </div>
-    {{if .HeaderHTML}}{{.HeaderHTML}}{{end}}</header>
-  <nav class="nav-drawer" aria-label="{{t .Lang "nav.label"}}"><a href="{{path "/"}}" {{if eq .CurrentPath "/"}}aria-current="page" class="active"{{end}}>{{t .Lang "nav.home"}}</a></nav>
-  <label class="nav-scrim" for="nav-toggle" aria-hidden="true"></label>
-  <p id="update-notice" class="update-notice" role="status" hidden>
-    <span>{{t .Lang "pwa.update"}}</span>
-    <button id="apply-update" type="button">{{t .Lang "pwa.update.apply"}}</button>
-  </p>
+  {{template "partial.public.header" .}}
   <main id="main-content">
     <div class="container container-md">
       <header class="page-header">
@@ -347,27 +286,6 @@
       {{end}}
     </div>
   </main>
-  {{if .FooterBrandingHTML}}<section class="footer-branding container container-md">{{.FooterBrandingHTML}}</section>{{end}}
-  <footer class="site-footer">
-    <p class="footer-links">
-      <a href="{{path "/server/about"}}">{{t .Lang "footer.about"}}</a>
-      <a href="{{path "/server/privacy"}}">{{t .Lang "footer.privacy"}}</a>
-      {{range .FooterHubs}}<a href="{{path .Path}}">{{t $.Lang .TitleKey}}</a>{{end}}
-      <a href="{{path "/server/security"}}">{{t .Lang "page.security.title"}}</a>
-      <a href="{{path "/server/terms"}}">{{t .Lang "footer.terms"}}</a>
-      <a href="{{path "/server/dpo"}}">{{t .Lang "page.dpo.title"}}</a>
-    </p>
-    <p>{{t .Lang "footer.version"}} {{.Version}}</p>
-    <p><a href="{{path "/server/preferences#language"}}">{{.LanguageName}}</a></p>
-  </footer>
-  {{if not .HasConsentCookie}}
-  <aside id="cookie-consent" class="cookie-banner" data-sold="{{.DataSold}}" data-position="{{.ConsentPosition}}" aria-label="{{t .Lang "privacy.cookies.consent"}}">
-    <div class="cookie-banner-content"><span>{{.ConsentMessage}} - <a href="{{path .ConsentPolicyURL}}">{{.ConsentPolicyText}}</a>{{if .ConsentShowPreferences}} · <a href="{{path "/server/preferences#privacy"}}">{{.ConsentPreferencesText}}</a>{{end}}</span>
-      <div class="cookie-buttons">
-        <form method="post" action="{{path "/server/consent"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="choice" value="decline"><button type="submit">{{.ConsentDecline}}</button></form>
-        <form method="post" action="{{path "/server/consent"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="choice" value="accept"><button type="submit">{{.ConsentAccept}}</button></form>
-      </div>
-    </div>
-  </aside>{{end}}
+  {{template "partial.public.footer" .}}
 </body>
 </html>{{end}}

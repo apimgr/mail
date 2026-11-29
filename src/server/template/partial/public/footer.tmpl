@@ -1,0 +1,22 @@
+{{define "partial.public.footer"}}{{if .FooterBrandingHTML}}<section class="footer-branding container container-md">{{.FooterBrandingHTML}}</section>{{end}}
+  <footer class="site-footer">
+    <p class="footer-links">
+      <a href="{{path "/server/about"}}">{{t .Lang "footer.about"}}</a>
+      <a href="{{path "/server/privacy"}}">{{t .Lang "footer.privacy"}}</a>
+      {{range .FooterHubs}}<a href="{{path .Path}}">{{t $.Lang .TitleKey}}</a>{{end}}
+      <a href="{{path "/server/security"}}">{{t .Lang "page.security.title"}}</a>
+      <a href="{{path "/server/terms"}}">{{t .Lang "footer.terms"}}</a>
+      <a href="{{path "/server/dpo"}}">{{t .Lang "page.dpo.title"}}</a>
+    </p>
+    <p>{{t .Lang "footer.version"}} {{.Version}}</p>
+    <p><a href="{{path "/server/preferences#language"}}">{{.LanguageName}}</a></p>
+  </footer>
+  {{if not .HasConsentCookie}}
+  <aside id="cookie-consent" class="cookie-banner" data-sold="{{.DataSold}}" data-position="{{.ConsentPosition}}" aria-label="{{t .Lang "privacy.cookies.consent"}}">
+    <div class="cookie-banner-content"><span>{{.ConsentMessage}} - <a href="{{path .ConsentPolicyURL}}">{{.ConsentPolicyText}}</a>{{if .ConsentShowPreferences}} · <a href="{{path "/server/preferences#privacy"}}">{{.ConsentPreferencesText}}</a>{{end}}</span>
+      <div class="cookie-buttons">
+        <form method="post" action="{{path "/server/consent"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="choice" value="decline"><button type="submit">{{.ConsentDecline}}</button></form>
+        <form method="post" action="{{path "/server/consent"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="choice" value="accept"><button type="submit">{{.ConsentAccept}}</button></form>
+      </div>
+    </div>
+  </aside>{{end}}{{end}}

@@ -1,0 +1,26 @@
+{{define "partial.head"}}<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{{t .Lang .DescriptionKey}}">
+  <meta name="robots" content="{{if .NoIndex}}noindex,nofollow{{else}}index,follow{{end}}">
+  <meta name="theme-color" content="#282a36">
+  <meta name="app-baseurl" content="{{.BaseURL}}">
+  <meta name="offline-title" content="{{t .Lang "offline.title"}}">
+  <meta name="offline-heading" content="{{t .Lang "offline.heading"}}">
+  <meta name="offline-message" content="{{t .Lang "offline.message"}}">
+  <meta name="offline-reload" content="{{t .Lang "offline.reload"}}">
+  <title>{{if .Status}}{{t .Lang "app.name"}} - {{t .Lang "health.page.title"}}{{else}}{{t .Lang .TitleKey}} · {{t .Lang "app.name"}}{{end}}</title>
+  {{if .Canonical}}<link rel="canonical" href="{{.Canonical}}">{{end}}
+  <link rel="manifest" href="{{path "/manifest.json"}}">
+  <link rel="icon" href="{{path "/static/icons/mail.svg"}}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{path "/static/css/app.css"}}">
+  {{if .GraphQLEndpoint}}
+  <link rel="stylesheet" href="{{path "/static/vendor/graphiql/graphiql-1.4.7.min.css"}}">
+  <link rel="stylesheet" href="{{path "/static/css/graphql.css"}}">
+  {{end}}
+  {{if .SwaggerEndpoint}}
+  <link rel="stylesheet" href="{{path "/static/vendor/swagger-ui/swagger-ui-5.20.1.css"}}">
+  <link rel="stylesheet" href="{{path "/static/css/swagger.css"}}">
+  {{end}}
+  {{template "partial.scripts" .}}
+</head>{{end}}

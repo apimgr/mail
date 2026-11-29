@@ -1,0 +1,28 @@
+{{define "partial.public.header"}}<a class="skip-link" href="#main-content">{{t .Lang "skip.main"}}</a>
+  <a class="skip-link" href="#navigation">{{t .Lang "skip.navigation"}}</a>
+  <input class="nav-toggle" type="checkbox" id="nav-toggle" aria-label="{{t .Lang "nav.menu"}}">
+  <header class="site-header">
+    <a class="brand" href="{{path "/"}}">{{t .Lang "app.name"}}</a>
+    {{template "partial.public.nav" .}}
+    <label class="hamburger" for="nav-toggle" aria-label="{{t .Lang "nav.menu"}}"><span aria-hidden="true">☰</span></label>
+    <div class="header-actions">
+      <a class="preferences-link{{if eq .CurrentPath "/server/preferences"}} active{{end}}" href="{{path "/server/preferences"}}" {{if eq .CurrentPath "/server/preferences"}}aria-current="page"{{end}}>{{t .Lang "nav.preferences"}}</a>
+      {{if not .Preferences}}
+      <form method="post" action="{{path "/server/preferences"}}">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+        <input type="hidden" name="lang" value="{{if .AutomaticLang}}auto{{else}}{{.Lang}}{{end}}">
+        <input type="hidden" name="theme" value="{{.ThemeNext}}">
+        <button type="submit" aria-label="{{t .Lang (printf "preferences.theme.%s" .ThemeNext)}}">
+          {{if eq .ThemeNext "dark"}}<svg class="theme-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20.5 15.3A8.5 8.5 0 0 1 8.7 3.5 8.5 8.5 0 1 0 20.5 15.3Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else}}<svg class="theme-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>{{end}}
+          <span>{{t .Lang (printf "preferences.theme.%s" .ThemeNext)}}</span>
+        </button>
+      </form>
+      {{end}}
+    </div>
+    {{if .HeaderHTML}}{{.HeaderHTML}}{{end}}</header>
+  {{template "partial.public.nav.drawer" .}}
+  <label class="nav-scrim" for="nav-toggle" aria-hidden="true"></label>
+  <p id="update-notice" class="update-notice" role="status" hidden>
+    <span>{{t .Lang "pwa.update"}}</span>
+    <button id="apply-update" type="button">{{t .Lang "pwa.update.apply"}}</button>
+  </p>{{end}}

@@ -1,0 +1,14 @@
+{{define "partial.scripts"}}
+  {{if .GraphQLEndpoint}}
+  <script src="{{path "/static/vendor/graphiql/react-16.13.1.min.js"}}" defer></script>
+  <script src="{{path "/static/vendor/graphiql/react-dom-16.13.1.min.js"}}" defer></script>
+  <script src="{{path "/static/vendor/graphiql/graphiql-1.4.7.min.js"}}" defer></script>
+  <script src="{{path "/static/js/docs-graphql.js"}}" defer></script>
+  {{end}}
+  {{if .SwaggerEndpoint}}
+  <script src="{{path "/static/vendor/swagger-ui/swagger-ui-bundle-5.20.1.js"}}" defer></script>
+  <script src="{{path "/static/vendor/swagger-ui/swagger-ui-standalone-preset-5.20.1.js"}}" defer></script>
+  <script src="{{path "/static/js/docs-swagger.js"}}" defer></script>
+  {{end}}
+  <script src="{{path "/static/app.js"}}" defer></script>
+{{end}}

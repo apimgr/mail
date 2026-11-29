@@ -1,0 +1,4 @@
+{{define "partial.public.nav"}}<nav id="navigation" class="nav-links" aria-label="{{t .Lang "nav.label"}}">
+  <a href="{{path "/"}}" {{if eq .CurrentPath "/"}}aria-current="page" class="active"{{end}}>{{t .Lang "nav.home"}}</a>
+</nav>{{end}}
+{{define "partial.public.nav.drawer"}}<nav class="nav-drawer" aria-label="{{t .Lang "nav.label"}}"><a href="{{path "/"}}" {{if eq .CurrentPath "/"}}aria-current="page" class="active"{{end}}>{{t .Lang "nav.home"}}</a></nav>{{end}}
