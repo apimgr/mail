@@ -492,6 +492,22 @@ visitor enables preference cookies. `sold: true` enables the CCPA opt-out
 control; leave it false unless the instance actually sells or shares personal
 information.
 
+## Owner token cleanup
+
+`server.tokens.idle_purge_days` defaults to `0`, which disables owner cleanup.
+When set to a positive number, the `token_cleanup` scheduler task (every 15
+minutes) removes non-system owners whose last token use is at least that many
+days old and who have no resources in the server database. Owners with any
+resources are retained, and deleting an eligible owner also removes its tokens.
+Expired linked tokens are not removed by this task; they remain visible until
+the owner revokes them or changes their expiry.
+
+```yaml
+server:
+  tokens:
+    idle_purge_days: 90
+```
+
 This is a description of the current code surface, not a complete supported
 configuration contract. The complete schema, unknown-key handling, remaining
 secret storage, generated defaults, and operator guidance remain in the

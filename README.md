@@ -102,6 +102,8 @@ behavior remains tracked in [TODO.AI.md](TODO.AI.md). The
 `status`, `about`, token, service, mailbox, forward, alias, domain, DNS, and DKIM
 CLI operations have matching server routes. The OpenAPI document and machine-only token check are
 generated from the registered API routes.
+Owner identities with no resources can be purged after a configured idle
+period; this is disabled by default and runs during token cleanup.
 The operator-authenticated GraphQL endpoint is query-only and currently covers
 mailbox, domain/DNS/DKIM, alias/forward, queue, service, and mail-health reads.
 Its themed GraphiQL explorer is available at `/server/docs/graphql`, uses

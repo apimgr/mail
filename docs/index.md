@@ -74,6 +74,9 @@ synthesized, translated offline page when no cached public page is available.
 The HTML response sets a device-local build stamp only on successful top-level
 navigations; a changed stamp sends `Clear-Site-Data` for cache and storage so
 stale app assets are purged.
+Owner idle purge is disabled by default. When configured, token cleanup removes
+only owners past the idle threshold that have no resources; the reserved system
+owner and owners with resources are preserved.
 
 ## Guides
 
