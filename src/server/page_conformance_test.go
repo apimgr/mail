@@ -525,9 +525,11 @@ func TestPageTemplateFor(t *testing.T) {
 		{path: "/server/dpo", titleKey: "page.dpo.title", want: "page.dpo"},
 		{path: "/server/security/policy", titleKey: "security.policy.title", want: "page.security-policy"},
 		{path: "/server/security/thanks", titleKey: "security.thanks.title", want: "page.security-thanks"},
+		{path: "/server/security/report/ABC123", titleKey: "security.report.status.title", want: "page.security-report"},
 		{path: "/server/healthz", want: "page.healthz"},
 		{path: "/missing-page", titleKey: "page.error.title", want: "page.error"},
-		{path: "/server/help", titleKey: "page.help.title", want: ""},
+		{path: "/server/help", titleKey: "page.help.title", want: "page.help"},
+		{path: "/server/help/mcp", titleKey: "page.mcp.title", want: "page.help-mcp"},
 	}
 	for _, test := range tests {
 		t.Run(test.path+"/"+test.titleKey, func(t *testing.T) {

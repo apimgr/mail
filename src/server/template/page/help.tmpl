@@ -1,0 +1,2 @@
+{{define "page.help"}}
+      {{if .Help}}<article><section class="section-card" aria-labelledby="help-content-title"><h2 id="help-content-title">{{t .Lang "page.help.title"}}</h2>{{.Help.HTML}}</section><section class="section-card" aria-labelledby="help-more-title"><h2 id="help-more-title">{{t .Lang "help.more.title"}}</h2><ul class="hub-list">{{range .Help.Pages}}<li><a class="hub-link" href="{{path .Path}}"><span class="hub-title">{{t $.Lang .TitleKey}}</span><span class="hub-desc">{{t $.Lang .DescriptionKey}}</span></a></li>{{end}}</ul></section></article>{{end}}{{end}}

@@ -1376,6 +1376,9 @@ func pageTemplateFor(path, titleKey string) string {
 	if titleKey == "page.error.title" {
 		return "page.error"
 	}
+	if strings.HasPrefix(path, "/server/security/report/") {
+		return "page.security-report"
+	}
 	switch path {
 	case "/":
 		return "page.index"
@@ -1387,6 +1390,10 @@ func pageTemplateFor(path, titleKey string) string {
 		return "page.contact"
 	case "/server/security":
 		return "page.security"
+	case "/server/help":
+		return "page.help"
+	case "/server/help/mcp":
+		return "page.help-mcp"
 	case "/server/terms":
 		return "page.terms"
 	case "/server/dpo":

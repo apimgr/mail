@@ -33,21 +33,16 @@
       {{template "page.contact" .}}
       {{else if eq .PageTemplate "page.security"}}
       {{template "page.security" .}}
+      {{else if eq .PageTemplate "page.security-report"}}
+      {{template "page.security-report" .}}
+      {{else if eq .PageTemplate "page.help"}}
+      {{template "page.help" .}}
+      {{else if eq .PageTemplate "page.help-mcp"}}
+      {{template "page.help-mcp" .}}
       {{else}}
 
-      {{if .Help}}<article><section class="section-card" aria-labelledby="help-content-title"><h2 id="help-content-title">{{t .Lang "page.help.title"}}</h2>{{.Help.HTML}}</section><section class="section-card" aria-labelledby="help-more-title"><h2 id="help-more-title">{{t .Lang "help.more.title"}}</h2><ul class="hub-list">{{range .Help.Pages}}<li><a class="hub-link" href="{{path .Path}}"><span class="hub-title">{{t $.Lang .TitleKey}}</span><span class="hub-desc">{{t $.Lang .DescriptionKey}}</span></a></li>{{end}}</ul></section></article>{{end}}
-      {{if .MCPHelp}}
-      <article class="mcp-help">
-        <section class="section-card" id="overview" aria-labelledby="overview-title"><h2 id="overview-title">{{t .Lang "mcp.help.overview.title"}}</h2><p>{{t .Lang "mcp.help.overview.body"}}</p></section>
-        <section class="section-card" id="endpoint" aria-labelledby="endpoint-title"><h2 id="endpoint-title">{{t .Lang "mcp.help.endpoint.title"}}</h2><label for="mcp-endpoint">{{t .Lang "mcp.help.endpoint.label"}}</label><div class="copy-value"><input id="mcp-endpoint" readonly value="{{.MCPHelp.Endpoint}}"><button type="button" data-copy="mcp-endpoint" aria-label="{{t .Lang "mcp.help.copy"}}">{{t .Lang "mcp.help.copy"}}</button></div><p>{{t .Lang "mcp.help.endpoint.aliases"}} <code>{{.MCPHelp.APIEndpoint}}</code> <code>{{.MCPHelp.RootEndpoint}}</code></p></section>
-        <section class="section-card" id="authentication" aria-labelledby="authentication-title"><h2 id="authentication-title">{{t .Lang "mcp.help.authentication.title"}}</h2><p>{{t .Lang "mcp.help.authentication.body"}} <a href="{{path "/server/preferences/tokens"}}">{{t .Lang "mcp.help.authentication.link"}}</a></p></section>
-        <section class="section-card" id="connect" aria-labelledby="connect-title"><h2 id="connect-title">{{t .Lang "mcp.help.connect.title"}}</h2><h3>{{t .Lang "mcp.help.connect.claude"}}</h3><pre><code>{{.MCPHelp.ClaudeCommand}}</code></pre><h3>{{t .Lang "mcp.help.connect.json"}}</h3><pre><code>{{.MCPHelp.JSONConfig}}</code></pre><h3>{{t .Lang "mcp.help.connect.verify"}}</h3><pre><code>{{.MCPHelp.CurlCommand}}</code></pre></section>
-        <section class="section-card" id="tools" aria-labelledby="tools-title"><h2 id="tools-title">{{t .Lang "mcp.help.tools.title"}}</h2><p>{{t .Lang "mcp.help.tools.body"}}</p><ul>{{range .MCPHelp.Tools}}<li><code>{{.Name}}</code> — {{.Description}}</li>{{end}}</ul></section>
-        <section class="section-card" id="limits" aria-labelledby="limits-title"><h2 id="limits-title">{{t .Lang "mcp.help.limits.title"}}</h2><p>{{t .Lang "mcp.help.limits.body"}}</p></section>
-        <section class="section-card" id="troubleshooting" aria-labelledby="troubleshooting-title"><h2 id="troubleshooting-title">{{t .Lang "mcp.help.troubleshooting.title"}}</h2><div class="table-wrapper"><table><thead><tr><th>{{t .Lang "mcp.help.troubleshooting.status"}}</th><th>{{t .Lang "mcp.help.troubleshooting.resolution"}}</th></tr></thead><tbody>{{range $status, $key := .MCPHelp.Errors}}<tr><th scope="row">{{$status}}</th><td>{{t $.Lang $key}}</td></tr>{{end}}</tbody></table></div></section>
-        <section class="section-card" id="project" aria-labelledby="project-title"><h2 id="project-title">{{t .Lang "mcp.help.project.title"}}</h2>{{.MCPHelp.ProjectHTML}}</section>
-      </article>
-      {{end}}
+
+
       {{if .GraphQLEndpoint}}
       <section class="section-card api-explorer" aria-labelledby="graphql-explorer-title">
         <h2 id="graphql-explorer-title">{{t .Lang "graphql.status.title"}}</h2>

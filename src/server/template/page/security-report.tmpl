@@ -1,0 +1,6 @@
+{{define "page.security-report"}}{{if .SecurityReport}}
+      <section class="section-card" aria-labelledby="security-report-status-title">
+        <h2 id="security-report-status-title">{{t .Lang "security.report.status.title"}}</h2>
+        <dl><dt>{{t .Lang "security.report.status.id"}}</dt><dd>{{.SecurityReport.TrackingID}}</dd><dt>{{t .Lang "security.report.status.state"}}</dt><dd>{{t .Lang (printf "security.report.status.%s" .SecurityReport.Status)}}</dd><dt>{{t .Lang "security.report.status.severity"}}</dt><dd>{{.SecurityReport.Severity}}</dd><dt>{{t .Lang "security.report.status.comment"}}</dt><dd>{{.SecurityReport.ResearcherComment}}</dd>{{if .SecurityReport.DisclosureDate}}<dt>{{t .Lang "security.report.status.date"}}</dt><dd><time>{{.SecurityReport.DisclosureDate}}</time></dd>{{end}}</dl>
+      </section>
+      {{end}}{{end}}
