@@ -333,7 +333,8 @@ its implementation is complete and committed.
   interval, and clear after recovery. Log rotation always calculates its
   schedule in UTC and rejects stale persisted future timestamps produced by
   earlier local-time scheduling while preserving eligible catch-up runs. Retry
-  attempts are still in-memory.
+  attempts now persist with task state and restore when the configured schedule
+  matches.
   Owner idle purge and functional providers for certificate, GeoIP, blocklist,
   CVE, and daily/hourly backups remain incomplete.
 
