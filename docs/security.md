@@ -104,13 +104,24 @@ links to the form without a security ID for terms violations, abusive content,
 DMCA notices, and privacy requests. Setting the contact form to disabled makes
 both its GET and POST routes return 404. The security API exposes the same
 public contact/expiry details and validated PGP v4 key metadata, without the
-private admin address. Each rendered report form receives a token containing
-its Unix issue time, a random nonce, and an HMAC-SHA256 signature keyed by the
-installation secret. Submissions must be at least three seconds old and no
-more than twelve hours old; each nonce is accepted once per process in a
-bounded in-memory set. A process restart clears that replay set. The form
-validates the submission, stores
-the report with encrypted body and contact fields, and returns a tracking ID.
+private admin address. The forms without a security ID accept abuse, DMCA, and
+privacy requests after a signed review-and-confirm step. Layered checks include
+same-origin browser posts, single-use CAPTCHA and form tokens, honeypot and
+fill-time checks, type-specific content validation, bounded in-memory quotas,
+strike bans, and duplicate suppression. The simple challenge works without
+JavaScript; optional reCAPTCHA and hCaptcha fail closed and are never used for
+Tor or I2P requests. Generic reports are sent once as plain-text email to the
+configured role address with the submitter in Reply-To; they are not stored
+and receive no automatic email reply. Security reports also use the two-step
+review flow: the first submission checks the CAPTCHA and returns a signed
+review token without storing or delivering the report; confirmation repeats
+all submitted fields with a fresh form token, review token, and checked
+confirmation. The review token binds the repeated fields with an HMAC-SHA256
+digest keyed by the installation secret and is single-use in a bounded
+in-memory replay set. Form tokens must be at least three seconds old and no
+more than twelve hours old. A process restart clears the replay sets. A
+confirmed security report is stored with encrypted body and contact fields and
+returns a tracking ID.
 When the acknowledgment email is successfully handed to SMTP, the response
 also says that a confirmation email is on its way. The email contains only the
 tracking ID and a one-shot status link. If SMTP is unavailable, the response

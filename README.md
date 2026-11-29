@@ -88,13 +88,17 @@ Mail APIs are operator-protected and cover domains, DNS/DKIM, virtual
 mailboxes, aliases, forwarding, Postfix queue operations, sanitized log reads,
 and delivery, spam/virus, and period-based queue statistics. Service status
 includes running/enabled state, PID, uptime, and version when the host exposes
-those details. The contact form accepts security reports and stores encrypted
-report data. Operators can list, inspect, update triage, and export stored
-ciphertext. Reports are emailed encrypted to the configured security contact,
-using an AES-256-GCM attachment when no project PGP key is available; status
-changes send the researcher a notice containing only the tracking ID and
-status. Live MTA synchronization and Unix mail-account management remain
-incomplete. Initial owner-token issuance,
+those details. The no-JavaScript contact forms accept security, abuse, DMCA,
+and privacy reports through a review-and-confirm step. Abuse and DMCA messages
+go to the configured abuse contact; privacy requests go to the DPO contact.
+These generic reports are sent once as plain-text email with the submitter in
+Reply-To and are not stored or acknowledged by email. Security reports use the
+encrypted report store. Operators can list, inspect, update triage, and export
+stored ciphertext. Security reports are emailed encrypted to the configured
+security contact, using an AES-256-GCM attachment when no project PGP key is
+available; status changes send the researcher a notice containing only the
+tracking ID and status. Live MTA synchronization and Unix mail-account
+management remain incomplete. Initial owner-token issuance,
 token reveal/rotation/revocation, linked-token management, and the
 server-rendered token page are available. A companion `mail-cli` provides the
 Cobra command tree and an interactive Bubble Tea setup/menu. It supports

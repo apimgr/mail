@@ -490,6 +490,27 @@ server:
   pages:
     contact:
       enabled: true
+      captcha: simple
+      captcha_site_key: ""
+      captcha_secret_key: ""
+      antispam:
+        honeypot: true
+        min_fill_seconds: 3
+        max_age_seconds: 43200
+        per_ip: 5
+        per_email: 3
+        global: 60
+        window: 1h
+        max_links: 10
+        reject_markup: true
+        blocked_words: []
+        blocked_email_domains: []
+        strikes: 3
+        ban_hours: 24
+        review_min_seconds: 2
+        review_max_seconds: 900
+        duplicate_window_hours: 24
+      success_message: "Thank you for your message. We'll respond soon."
     help:
       content: ""
       mcp: ""
@@ -521,6 +542,17 @@ reporting URL. `server.contact.security.email` is the public secondary contact;
 set it to an empty string to omit the public mail address. The admin email is
 never published. `server.pages.contact.enabled: false` disables the public
 contact form and removes its security-report link from the security overview.
+The contact form offers abuse, DMCA, and privacy types in addition to security
+reports. Its default `simple` CAPTCHA is self-hosted and works without
+JavaScript; `recaptcha` and `hcaptcha` require site and secret keys and retain
+the simple challenge as the no-JavaScript/API fallback. CAPTCHA secret keys
+are stored in `secrets.yml`, never returned by the API, and ignored when the
+provider is `simple`. Tor and I2P requests always use the simple challenge.
+`server.pages.contact.antispam` controls in-memory quotas, content checks,
+strike bans, review timing, and duplicate suppression. Set a numeric control
+to `0` to disable that control. Generic abuse/DMCA mail uses the abuse,
+general, then admin recipient; privacy mail uses DPO, general, then admin.
+Only abuse/general addresses can appear on the chooser; admin is never public.
 `web.security.keyservers` is a list of bare DNS host names for public-key
 publication; the default is `keys.openpgp.org`. Invalid entries, URL schemes,
 paths, and ports are discarded during configuration validation. An empty list
