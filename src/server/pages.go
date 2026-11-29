@@ -254,7 +254,7 @@ func newPageRenderer() *pageRenderer {
 	}
 	r.templates, r.parseErr = template.New("public").Funcs(funcs).ParseFS(webAssets,
 		"template/layout/*.tmpl", "template/partial/*.tmpl", "template/partial/public/*.tmpl",
-		"template/page/index.tmpl", "template/page/healthz.tmpl", "template/page/error.tmpl")
+		"template/page/*.tmpl")
 	var err error
 	r.catalog, err = i18n.Load()
 	if err != nil && r.parseErr == nil {
@@ -273,7 +273,7 @@ func (r *pageRenderer) templatesForRequest(pathFunc func(string) string) (*templ
 	}
 	return template.New("public").Funcs(funcs).ParseFS(webAssets,
 		"template/layout/*.tmpl", "template/partial/*.tmpl", "template/partial/public/*.tmpl",
-		"template/page/index.tmpl", "template/page/healthz.tmpl", "template/page/error.tmpl")
+		"template/page/*.tmpl")
 }
 
 func (p *pageRenderer) translate(lang, key string) string {
@@ -1379,6 +1379,10 @@ func pageTemplateFor(path, titleKey string) string {
 	switch path {
 	case "/":
 		return "page.index"
+	case "/server/about":
+		return "page.about"
+	case "/server/terms":
+		return "page.terms"
 	case "/server/healthz":
 		return "page.healthz"
 	default:

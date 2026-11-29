@@ -15,6 +15,10 @@
       {{template "page.index" .}}
       {{else if eq .PageTemplate "page.healthz"}}
       {{template "page.healthz" .}}
+      {{else if eq .PageTemplate "page.about"}}
+      {{template "page.about" .}}
+      {{else if eq .PageTemplate "page.terms"}}
+      {{template "page.terms" .}}
       {{else if eq .PageTemplate "page.error"}}
       {{template "page.error" .}}
       {{else}}
@@ -70,8 +74,6 @@
         <section class="section-card" id="project" aria-labelledby="project-title"><h2 id="project-title">{{t .Lang "mcp.help.project.title"}}</h2>{{.MCPHelp.ProjectHTML}}</section>
       </article>
       {{end}}
-      {{if .About}}<article class="section-card" aria-labelledby="about-content-title"><h2 id="about-content-title">{{t .Lang "page.about.title"}}</h2>{{.About.HTML}}</article>{{end}}
-      {{if .Terms}}<article class="section-card" aria-labelledby="terms-content-title"><h2 id="terms-content-title">{{t .Lang "page.terms.title"}}</h2>{{.Terms.HTML}}</article>{{end}}
       {{if .GraphQLEndpoint}}
       <section class="section-card api-explorer" aria-labelledby="graphql-explorer-title">
         <h2 id="graphql-explorer-title">{{t .Lang "graphql.status.title"}}</h2>
