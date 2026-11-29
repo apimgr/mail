@@ -300,6 +300,55 @@ server:
     global_burst: 240
 ```
 
+`server.security.allowlist` and `server.security.blocked_ips` accept individual
+IP addresses or CIDR networks in `cidr` entries; an optional `description` is
+for operator reference. Invalid entries are ignored, and allowlist networks
+broader than IPv4 `/8` or IPv6 `/16` are ignored. The allowlist takes
+precedence over both configured blocks and temporary blocks: matching
+requests skip IP blocking and rate limiting, and an existing temporary block
+for that address is removed. `blocked_ips` denies matching requests with
+HTTP 403 until the configuration entry is removed.
+
+Requests carrying a valid bearer token are also counted separately by token
+and endpoint class. Exceeding ten times the class limit in 60 seconds records
+an abuse event and sends a security alert when email alerts are enabled. The
+existing per-token rate limiter returns `429`; this token-scoped signal does
+not add a shared-IP block.
+
+Request-flood detection can automatically add temporary blocks. The defaults
+are a multiplier of 10, a 60-second window, a one-hour block, and both
+`auto_block_ip` and `auto_alert` enabled. Flood thresholds are the configured
+read, write, or health request limit multiplied by `multiplier`, plus the
+global burst limit multiplied by the same value. A flood block is stored in
+the server database and restored at startup; it expires automatically and is
+removed by the `ip_block_cleanup` task, which runs every minute. The address
+is also recorded in the audit log. To change the policy:
+
+```yaml
+server:
+  security:
+    allowlist:
+      - cidr: 192.0.2.10
+        description: Monitoring host
+    blocked_ips:
+      - cidr: 198.51.100.0/24
+        description: Denied network
+    abuse_detection:
+      request_flood:
+        multiplier: 10
+        window: 60s
+        block_duration: 1h
+      auto_block_ip: true
+      auto_alert: true
+```
+
+Automatic security-alert email is sent only when `auto_alert` and
+`server.notifications.email.events.security_alert` are enabled, SMTP is
+available, and `server.contact.admin.email` is configured. Disabling
+`auto_block_ip` turns off request-flood block detection; existing blocks
+remain active until they expire, are removed through allowlisting, or are
+cleaned up.
+
 CORS defaults to `*` without credentials. Credentials are returned only to an
 explicitly allowed origin; a wildcard response never includes
 `Access-Control-Allow-Credentials`:

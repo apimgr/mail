@@ -30,6 +30,8 @@ type componentDefinition struct {
 	executables []string
 	packages    map[string][]string
 	account     string
+	versionCmd  string
+	versionArgs []string
 }
 
 var definitions = []componentDefinition{
@@ -39,7 +41,7 @@ var definitions = []componentDefinition{
 			"alpine": {"postfix"}, "debian": {"postfix", "postfix-mysql", "postfix-pgsql"},
 			"rhel": {"postfix"}, "freebsd": {"postfix"},
 		},
-		account: "postfix:postfix",
+		account: "postfix:postfix", versionCmd: "postconf", versionArgs: []string{"-h", "mail_version"},
 	},
 	{
 		name: "dovecot", executables: []string{"dovecot"},
@@ -49,7 +51,7 @@ var definitions = []componentDefinition{
 			"rhel":    {"dovecot", "dovecot-mysql", "dovecot-pgsql", "dovecot-pigeonhole"},
 			"freebsd": {"dovecot", "dovecot-pigeonhole"},
 		},
-		account: "dovecot:dovecot",
+		account: "dovecot:dovecot", versionCmd: "dovecot", versionArgs: []string{"--version"},
 	},
 	{
 		name: "spamassassin", executables: []string{"spamassassin", "spamd"},
@@ -57,6 +59,7 @@ var definitions = []componentDefinition{
 			"alpine": {"spamassassin"}, "debian": {"spamassassin"},
 			"rhel": {"spamassassin"}, "freebsd": {"spamassassin"},
 		},
+		versionCmd: "spamassassin", versionArgs: []string{"--version"},
 	},
 	{
 		name: "amavis", executables: []string{"amavisd", "amavisd-new"},
@@ -72,6 +75,7 @@ var definitions = []componentDefinition{
 			"alpine": {"pyzor"}, "debian": {"pyzor"},
 			"rhel": {"pyzor"}, "freebsd": {"pyzor"},
 		},
+		versionCmd: "pyzor", versionArgs: []string{"--version"},
 	},
 	{
 		name: "razor", executables: []string{"razor-admin", "razor-check"},
@@ -79,6 +83,7 @@ var definitions = []componentDefinition{
 			"alpine": {"razor"}, "debian": {"razor"},
 			"rhel": {"razor"}, "freebsd": {"razor"},
 		},
+		versionCmd: "razor-admin", versionArgs: []string{"-v"},
 	},
 	{
 		name: "rspamd", executables: []string{"rspamd"},
@@ -86,6 +91,7 @@ var definitions = []componentDefinition{
 			"alpine": {"rspamd"}, "debian": {"rspamd"},
 			"rhel": {"rspamd"}, "freebsd": {"rspamd"},
 		},
+		versionCmd: "rspamd", versionArgs: []string{"--version"},
 	},
 	{
 		name: "clamav", executables: []string{"clamd", "clamdscan", "clamscan", "freshclam"},
@@ -94,6 +100,7 @@ var definitions = []componentDefinition{
 			"rhel":    {"clamav", "clamav-server", "clamav-update"},
 			"freebsd": {"clamav"},
 		},
+		versionCmd: "clamscan", versionArgs: []string{"--version"},
 	},
 	{
 		name: "opendkim", executables: []string{"opendkim", "opendkim-testkey"},
@@ -101,7 +108,7 @@ var definitions = []componentDefinition{
 			"alpine": {"opendkim", "opendkim-utils"}, "debian": {"opendkim", "opendkim-tools"},
 			"rhel": {"opendkim"}, "freebsd": {"opendkim"},
 		},
-		account: "opendkim:opendkim",
+		account: "opendkim:opendkim", versionCmd: "opendkim", versionArgs: []string{"-V"},
 	},
 	{
 		name: "fail2ban", executables: []string{"fail2ban-client", "fail2ban-server"},
@@ -109,9 +116,10 @@ var definitions = []componentDefinition{
 			"alpine": {"fail2ban"}, "debian": {"fail2ban"},
 			"rhel": {"fail2ban"}, "freebsd": {"fail2ban"},
 		},
+		versionCmd: "fail2ban-client", versionArgs: []string{"-V"},
 	},
 	{name: "policyd", executables: []string{"policyd", "policyd-spf", "policyd-rate-limit"}},
-	{name: "postgrey", executables: []string{"postgrey"}},
+	{name: "postgrey", executables: []string{"postgrey"}, versionCmd: "postgrey", versionArgs: []string{"--version"}},
 }
 
 // Discover reports supported components and package names for the current host.

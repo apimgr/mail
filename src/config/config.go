@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"path"
 	"path/filepath"
@@ -186,23 +187,17 @@ type WebConfig struct {
 
 // ServerConfig holds server-specific settings
 type ServerConfig struct {
-	Port      int            `yaml:"port"`
-	Address   string         `yaml:"address"`
-	PIDFile   bool           `yaml:"pidfile"`
-	Daemonize bool           `yaml:"daemonize"`
-	FQDN      string         `yaml:"fqdn"`
-	BaseURL   string         `yaml:"baseurl"`
-	AdminPath string         `yaml:"admin_path"`
-	Database  DatabaseConfig `yaml:"database"`
-	SSL       SSLConfig      `yaml:"ssl"`
-	Token     string         `yaml:"token,omitempty"`
-	Security  struct {
-		EncryptionKey        string `yaml:"encryption_key,omitempty"`
-		EncryptionKeyVersion int    `yaml:"encryption_key_version,omitempty"`
-		Reports              struct {
-			RetentionDays int `yaml:"retention_days"`
-		} `yaml:"reports"`
-	} `yaml:"security"`
+	Port           int                  `yaml:"port"`
+	Address        string               `yaml:"address"`
+	PIDFile        bool                 `yaml:"pidfile"`
+	Daemonize      bool                 `yaml:"daemonize"`
+	FQDN           string               `yaml:"fqdn"`
+	BaseURL        string               `yaml:"baseurl"`
+	AdminPath      string               `yaml:"admin_path"`
+	Database       DatabaseConfig       `yaml:"database"`
+	SSL            SSLConfig            `yaml:"ssl"`
+	Token          string               `yaml:"token,omitempty"`
+	Security       SecurityConfig       `yaml:"security"`
 	SetupToken     string               `yaml:"setup_token"`
 	Maintenance    bool                 `yaml:"maintenance"`
 	Debug          bool                 `yaml:"debug"`
@@ -358,6 +353,35 @@ type ServerConfig struct {
 			Enabled bool `yaml:"enabled"`
 		} `yaml:"root"`
 	} `yaml:"healthz"`
+}
+
+// IPAccessEntry is an operator-configured IP address or network rule.
+type IPAccessEntry struct {
+	CIDR        string `yaml:"cidr"`
+	Description string `yaml:"description,omitempty"`
+}
+
+// SecurityConfig contains server security policy stored in file-backed configuration.
+type SecurityConfig struct {
+	EncryptionKey        string               `yaml:"encryption_key,omitempty"`
+	EncryptionKeyVersion int                  `yaml:"encryption_key_version,omitempty"`
+	Allowlist            []IPAccessEntry      `yaml:"allowlist"`
+	BlockedIPs           []IPAccessEntry      `yaml:"blocked_ips"`
+	AbuseDetection       AbuseDetectionConfig `yaml:"abuse_detection"`
+	Reports              struct {
+		RetentionDays int `yaml:"retention_days"`
+	} `yaml:"reports"`
+}
+
+// AbuseDetectionConfig controls automatic temporary IP blocks.
+type AbuseDetectionConfig struct {
+	RequestFlood struct {
+		Multiplier    int    `yaml:"multiplier"`
+		Window        string `yaml:"window"`
+		BlockDuration string `yaml:"block_duration"`
+	} `yaml:"request_flood"`
+	AutoBlockIP *bool `yaml:"auto_block_ip"`
+	AutoAlert   *bool `yaml:"auto_alert"`
 }
 
 // CSRFConfig controls frontend double-submit validation.
@@ -825,6 +849,7 @@ func (c *Config) validate() error {
 	}
 	validateTorConfig(&c.Server.Tor)
 	validateI2PConfig(&c.Server.I2P)
+	validateIPAccessConfig(&c.Server.Security)
 	if value, ok := os.LookupEnv("I2P_ENABLED"); ok {
 		if parsed, err := strconv.ParseBool(strings.TrimSpace(value)); err == nil {
 			c.Server.I2P.Enabled = parsed
@@ -1109,6 +1134,54 @@ func (c *Config) validate() error {
 	}
 
 	return nil
+}
+
+func validateIPAccessConfig(security *SecurityConfig) {
+	validate := func(key string, entries []IPAccessEntry, allowlist bool) []IPAccessEntry {
+		valid := make([]IPAccessEntry, 0, len(entries))
+		for index, entry := range entries {
+			raw := strings.TrimSpace(entry.CIDR)
+			prefix, err := netip.ParsePrefix(raw)
+			if err != nil {
+				if address, parseErr := netip.ParseAddr(raw); parseErr == nil {
+					prefix = netip.PrefixFrom(address.Unmap(), address.Unmap().BitLen())
+				} else {
+					slog.Warn("invalid IP access entry; ignoring entry", "key", key, "index", index, "field", "cidr")
+					continue
+				}
+			}
+			prefix = prefix.Masked()
+			bits := prefix.Bits()
+			if allowlist && ((prefix.Addr().Is4() && bits < 8) || (prefix.Addr().Is6() && bits < 16)) {
+				slog.Warn("overly broad allowlist entry; ignoring entry", "key", key, "index", index, "field", "cidr")
+				continue
+			}
+			entry.CIDR = prefix.String()
+			entry.Description = strings.TrimSpace(entry.Description)
+			valid = append(valid, entry)
+		}
+		return valid
+	}
+	security.Allowlist = validate("server.security.allowlist", security.Allowlist, true)
+	security.BlockedIPs = validate("server.security.blocked_ips", security.BlockedIPs, false)
+	policy := &security.AbuseDetection
+	if policy.RequestFlood.Multiplier <= 0 {
+		policy.RequestFlood.Multiplier = 10
+	}
+	if _, err := time.ParseDuration(policy.RequestFlood.Window); err != nil || policy.RequestFlood.Window == "" {
+		policy.RequestFlood.Window = "60s"
+	}
+	if _, err := time.ParseDuration(policy.RequestFlood.BlockDuration); err != nil || policy.RequestFlood.BlockDuration == "" {
+		policy.RequestFlood.BlockDuration = "1h"
+	}
+	if policy.AutoBlockIP == nil {
+		enabled := true
+		policy.AutoBlockIP = &enabled
+	}
+	if policy.AutoAlert == nil {
+		enabled := true
+		policy.AutoAlert = &enabled
+	}
 }
 
 func validClientIPHeader(value string) bool {

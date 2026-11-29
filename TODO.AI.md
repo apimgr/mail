@@ -306,8 +306,9 @@ its implementation is complete and committed.
   discovery/status API, operator-only component health summary and
   service-manager operations now exist for supported Linux and FreeBSD hosts;
   package-name mappings cover Alpine, Debian-family, RHEL-family, and FreeBSD.
-  Broader platform coverage, service-specific probes, and end-to-end control
-  verification remain.
+  Bounded service-specific version probes now cover the components with known
+  commands; broader platform coverage, per-service health probes, and
+  end-to-end control verification remain.
 - [ ] Implement virtual/system users, forwards, transports, queue operations,
   and configuration validation. Operator-only virtual mailbox CRUD/password/
   CSV import, domain CRUD/DNS/DKIM guidance, alias list/create/delete, and
@@ -336,9 +337,12 @@ its implementation is complete and committed.
   policy, one-hour-default execution deadlines, and exponential retries are
   implemented. I2P health registers only when I2P is enabled; Tor health now
   registers only when its executable is available and restarts unhealthy Tor.
-  `ip_block_cleanup` removes expired temporary blocks every minute; IP block
-  creation, enforcement, and allowlist management remain incomplete. Retired PGP key
-  cleanup, configured log rotation, and disk-space monitoring are implemented.
+  `ip_block_cleanup` removes expired temporary blocks every minute. Configured
+  trusted allowlists, permanent CIDR blocks, and persisted temporary request-
+  flood blocks with audit and optional email alerts are implemented. Token-
+  scoped API-abuse detection, throttling, and optional alerts are implemented.
+  Retired PGP key cleanup, configured log rotation, and disk-space monitoring
+  are implemented.
   Disk alerts deduplicate by filesystem volume, repeat at the configured
   interval, and clear after recovery. Log rotation always calculates its
   schedule in UTC and rejects stale persisted future timestamps produced by

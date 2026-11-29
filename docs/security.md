@@ -49,6 +49,24 @@ Invalid bearer credentials share a generic error message and wait at least
 without credentials; credentialed responses require an explicitly allowed
 origin. External cache fallback is not implemented, and full audit coverage
 remains incomplete.
+
+Operators can configure `server.security.allowlist` and
+`server.security.blocked_ips` with individual IPs or CIDR ranges. The
+allowlist takes precedence over configured and temporary blocks, removes a
+matching temporary block, and bypasses rate limiting for that client.
+Configured blocked addresses are denied with HTTP 403. Request-flood
+detection uses the configured read, write, health, and global-burst limits;
+by default, exceeding ten times a class limit within 60 seconds creates a
+one-hour temporary block. Temporary blocks are persisted in the server
+database, restored at startup, and expire automatically. The per-minute
+`ip_block_cleanup` task removes expired records. Both automatic blocking and
+alerting default to enabled. Alert email requires `auto_alert`, the
+`security_alert` email event, working SMTP, and the configured admin email.
+Valid bearer tokens are counted separately by endpoint class. Exceeding ten
+times a class limit within 60 seconds records an abuse event and can alert the
+operator; the existing per-token rate limiter responds with `429` without
+blocking its shared IP.
+See the [configuration guide](configuration.md) for the settings and example.
 Security-report delivery sends only encrypted report content to the configured
 security address; an explicitly empty security address falls back to an
 admin-only summary. Future mail routes must retain operator authorization.

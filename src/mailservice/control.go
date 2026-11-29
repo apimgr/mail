@@ -204,28 +204,27 @@ func parsePID(output string) int {
 }
 
 func componentVersion(name string) string {
-	commands := map[string]struct {
-		name string
-		args []string
-	}{
-		"postfix":      {"postconf", []string{"-h", "mail_version"}},
-		"dovecot":      {"dovecot", []string{"--version"}},
-		"spamassassin": {"spamassassin", []string{"--version"}},
-		"rspamd":       {"rspamd", []string{"--version"}},
-		"clamav":       {"clamscan", []string{"--version"}},
-		"opendkim":     {"opendkim", []string{"-V"}},
+	return componentVersionWithRunner(name, runCommand)
+}
+
+func componentVersionWithRunner(name string, runner func(context.Context, string, ...string) (string, error)) string {
+	var definition *componentDefinition
+	for index := range definitions {
+		if definitions[index].name == name {
+			definition = &definitions[index]
+			break
+		}
 	}
-	command, ok := commands[name]
-	if !ok {
+	if definition == nil || definition.versionCmd == "" {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, command.name, command.args...).Output()
+	output, err := runner(ctx, definition.versionCmd, definition.versionArgs...)
 	if err != nil {
 		return ""
 	}
-	line, _, _ := strings.Cut(strings.TrimSpace(string(output)), "\n")
+	line, _, _ := strings.Cut(strings.TrimSpace(output), "\n")
 	line = strings.TrimSpace(line)
 	if len(line) > 128 {
 		line = line[:128]

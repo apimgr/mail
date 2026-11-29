@@ -57,6 +57,10 @@ type Server struct {
 	appPaths          *paths.Paths
 	scheduler         *scheduler.Scheduler
 	stats             *requestStats
+	ipBlocksMu        sync.RWMutex
+	temporaryIPBlocks map[string]database.IPBlockRecord
+	apiAbuseMu        sync.Mutex
+	apiAbuseAlerts    map[string]int64
 	limiter           *rateLimiter
 	rateLimitSecret   []byte
 	trustedProxyMu    sync.Mutex
@@ -275,6 +279,7 @@ func New(cfg *config.Config, db *database.DB, buildDates ...string) *Server {
 		healthChecks:      newHealthCheckCache(),
 		mailQueue:         mailservice.PostfixQueue{},
 		limiter:           newRateLimiter(nil),
+		temporaryIPBlocks: make(map[string]database.IPBlockRecord),
 	}
 	s.rateLimitSecret = make([]byte, 32)
 	if _, err := rand.Read(s.rateLimitSecret); err != nil {
@@ -309,6 +314,14 @@ func New(cfg *config.Config, db *database.DB, buildDates ...string) *Server {
 			log.Printf("[WARN] Failed to load rate-limit counters; using in-process counters: %v", err)
 		} else {
 			s.limiter = newRateLimiter(limits)
+		}
+		blocks, err := db.LoadIPBlocks(context.Background(), time.Now())
+		if err != nil {
+			log.Printf("[WARN] Failed to load temporary IP blocks: %v", err)
+		} else {
+			for _, block := range blocks {
+				s.temporaryIPBlocks[block.IP] = block
+			}
 		}
 	}
 	s.refreshHealthChecks()
@@ -396,6 +409,8 @@ func (s *Server) setupMiddleware() {
 	s.router.Use(middleware.ClientIPFromRemoteAddr)
 	s.router.Use(securityHeadersMiddleware)
 	s.router.Use(s.corsMiddleware)
+	s.router.Use(s.allowlistMiddleware)
+	s.router.Use(s.ipBlockMiddleware)
 	s.router.Use(s.rateLimitMiddleware)
 	s.router.Use(s.csrfMiddleware)
 	s.router.Use(s.requestLoggingMiddleware)

@@ -1,7 +1,9 @@
 package mailservice
 
 import (
+	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,5 +70,55 @@ func TestServiceUnitAndPIDParsing(t *testing.T) {
 		if got := parsePID(input); got != want {
 			t.Errorf("parsePID(%q) = %d, want %d", input, got, want)
 		}
+	}
+}
+
+func TestComponentVersionUsesServiceSpecificBoundedProbes(t *testing.T) {
+	tests := []struct {
+		component string
+		command   string
+		args      []string
+	}{
+		{component: "postfix", command: "postconf", args: []string{"-h", "mail_version"}},
+		{component: "dovecot", command: "dovecot", args: []string{"--version"}},
+		{component: "spamassassin", command: "spamassassin", args: []string{"--version"}},
+		{component: "pyzor", command: "pyzor", args: []string{"--version"}},
+		{component: "razor", command: "razor-admin", args: []string{"-v"}},
+		{component: "rspamd", command: "rspamd", args: []string{"--version"}},
+		{component: "clamav", command: "clamscan", args: []string{"--version"}},
+		{component: "opendkim", command: "opendkim", args: []string{"-V"}},
+		{component: "fail2ban", command: "fail2ban-client", args: []string{"-V"}},
+		{component: "postgrey", command: "postgrey", args: []string{"--version"}},
+	}
+	for _, test := range tests {
+		t.Run(test.component, func(t *testing.T) {
+			called := false
+			got := componentVersionWithRunner(test.component, func(_ context.Context, command string, args ...string) (string, error) {
+				called = true
+				if command != test.command || !reflect.DeepEqual(args, test.args) {
+					t.Errorf("probe = %q %v, want %q %v", command, args, test.command, test.args)
+				}
+				return strings.Repeat("v", 140) + "\nignored output", nil
+			})
+			if !called {
+				t.Fatal("version probe was not called")
+			}
+			if len(got) != 128 || strings.Contains(got, "ignored") {
+				t.Fatalf("version result = %q, want the first line capped at 128 bytes", got)
+			}
+		})
+	}
+}
+
+func TestComponentVersionDoesNotProbeComponentsWithoutVersionCommands(t *testing.T) {
+	called := false
+	if got := componentVersionWithRunner("policyd", func(context.Context, string, ...string) (string, error) {
+		called = true
+		return "unexpected", nil
+	}); got != "" {
+		t.Fatalf("policyd version = %q, want empty", got)
+	}
+	if called {
+		t.Fatal("component without a version probe executed a command")
 	}
 }

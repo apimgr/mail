@@ -266,24 +266,18 @@ func (s *Server) writeInvalidCredentials(w http.ResponseWriter, r *http.Request,
 
 func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if IsAllowlisted(r.Context()) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if s.limiter == nil || s.cfg == nil {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if s.authFailureLocked(w, r) {
-			return
-		}
+		s.detectRequestFlood(r, time.Now())
 		identity := s.rateLimitIdentity(r)
 		if identity == "" {
 			identity = "ip:" + s.requestIP(r)
-		}
-		burst := s.cfg.Server.RateLimit.GlobalBurst
-		if burst < 1 {
-			burst = 240
-		}
-		if allowed, retry := s.limiter.allow(s.rateLimitKey(identity, "global"), burst, 60, time.Now()); !allowed {
-			writeRateLimitResponse(w, retry)
-			return
 		}
 		limit := s.cfg.Server.RateLimit.Read
 		class := "read"
@@ -296,13 +290,26 @@ func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
 		}
 		if limit.Requests < 1 || limit.Window < 1 {
 			switch class {
-			case "read":
-				limit.Requests, limit.Window = 120, 60
-			case "health":
+			case "read", "health":
 				limit.Requests, limit.Window = 120, 60
 			default:
 				limit.Requests, limit.Window = 10, 60
 			}
+		}
+		if abused, retry := s.detectAPIAbuse(r, identity, class, limit.Requests, time.Now()); abused {
+			writeRateLimitResponse(w, retry)
+			return
+		}
+		if s.authFailureLocked(w, r) {
+			return
+		}
+		burst := s.cfg.Server.RateLimit.GlobalBurst
+		if burst < 1 {
+			burst = 240
+		}
+		if allowed, retry := s.limiter.allow(s.rateLimitKey(identity, "global"), burst, 60, time.Now()); !allowed {
+			writeRateLimitResponse(w, retry)
+			return
 		}
 		if allowed, retry := s.limiter.allow(s.rateLimitKey(identity, class), limit.Requests, limit.Window, time.Now()); !allowed {
 			writeRateLimitResponse(w, retry)
@@ -310,6 +317,155 @@ func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) detectAPIAbuse(r *http.Request, identity, class string, limit int, now time.Time) (bool, int) {
+	if s == nil || s.cfg == nil || s.limiter == nil || !strings.HasPrefix(identity, "token:") || IsAllowlisted(r.Context()) {
+		return false, 0
+	}
+	if limit < 1 {
+		limit = 120
+	}
+	threshold := scaledRateLimit(limit, 10)
+	allowed, retry := s.limiter.allow(s.rateLimitKey(identity, "api_abuse_"+class), threshold, 60, now)
+	if allowed {
+		return false, 0
+	}
+	if s.claimAPIAbuseAlert(identity, now) {
+		tokenFingerprint := strings.TrimPrefix(identity, "token:")
+		s.auditRequest(r, "abuse.api_abuse", "system", map[string]any{
+			"token_fingerprint": tokenFingerprint, "endpoint_class": class,
+		})
+		s.sendAPIAbuseAlert(tokenFingerprint, s.requestIP(r), class)
+	}
+	return true, retry
+}
+
+func (s *Server) claimAPIAbuseAlert(identity string, now time.Time) bool {
+	s.apiAbuseMu.Lock()
+	defer s.apiAbuseMu.Unlock()
+	if s.apiAbuseAlerts == nil {
+		s.apiAbuseAlerts = make(map[string]int64)
+	}
+	nowUnix := now.UTC().Unix()
+	if expiresAt, exists := s.apiAbuseAlerts[identity]; exists && expiresAt > nowUnix {
+		return false
+	}
+	if len(s.apiAbuseAlerts) >= maxRateLimitBuckets {
+		for token, expiresAt := range s.apiAbuseAlerts {
+			if expiresAt <= nowUnix {
+				delete(s.apiAbuseAlerts, token)
+			}
+		}
+	}
+	if len(s.apiAbuseAlerts) >= maxRateLimitBuckets {
+		oldestToken := ""
+		oldestExpiry := int64(^uint64(0) >> 1)
+		for token, expiresAt := range s.apiAbuseAlerts {
+			if expiresAt < oldestExpiry {
+				oldestToken, oldestExpiry = token, expiresAt
+			}
+		}
+		delete(s.apiAbuseAlerts, oldestToken)
+	}
+	s.apiAbuseAlerts[identity] = nowUnix + 60
+	return true
+}
+
+func (s *Server) sendAPIAbuseAlert(tokenFingerprint, ip, class string) {
+	if s == nil || s.cfg == nil || s.cfg.Server.Security.AbuseDetection.AutoAlert == nil || !*s.cfg.Server.Security.AbuseDetection.AutoAlert ||
+		!s.cfg.Server.Notifications.Email.Events.SecurityAlert || s.mailer == nil || !s.mailer.Status().Enabled || strings.TrimSpace(s.cfg.Server.Contact.Admin.Email) == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := s.mailer.Send(ctx, "security_alert", strings.TrimSpace(s.cfg.Server.Contact.Admin.Email), map[string]string{
+		"event": "API abuse throttled", "ip": ip,
+		"details": "Token fingerprint: " + tokenFingerprint + "; endpoint class: " + class + "; the configured abuse threshold was exceeded",
+	}); err != nil {
+		log.Printf("[WARN] Could not send API abuse security alert: %v", err)
+	}
+}
+
+func scaledRateLimit(limit, multiplier int) int {
+	maxInt := int(^uint(0) >> 1)
+	if limit <= 0 || multiplier <= 0 {
+		return 0
+	}
+	if limit > maxInt/multiplier {
+		return maxInt
+	}
+	return limit * multiplier
+}
+
+func (s *Server) detectRequestFlood(r *http.Request, now time.Time) {
+	if s == nil || s.cfg == nil || s.limiter == nil || s.cfg.Server.Security.AbuseDetection.AutoBlockIP == nil || !*s.cfg.Server.Security.AbuseDetection.AutoBlockIP {
+		return
+	}
+	ip := s.clientIPAddress(r)
+	if !ip.IsValid() || s.ipInEntries(ip, s.cfg.Server.Security.Allowlist) {
+		return
+	}
+	policy := s.cfg.Server.Security.AbuseDetection.RequestFlood
+	multiplier := policy.Multiplier
+	if multiplier < 1 {
+		multiplier = 10
+	}
+	window, err := time.ParseDuration(policy.Window)
+	if err != nil || window <= 0 {
+		window = time.Minute
+	}
+	windowSeconds := max(1, int(window.Seconds()))
+	class := "read"
+	limit := s.cfg.Server.RateLimit.Read.Requests
+	if isHealthRateLimitedPath(r.URL.Path) {
+		class, limit = "health", s.cfg.Server.RateLimit.Health.Requests
+	} else if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		class, limit = "write", s.cfg.Server.RateLimit.Write.Requests
+	}
+	if limit < 1 {
+		switch class {
+		case "read", "health":
+			limit = 120
+		default:
+			limit = 10
+		}
+	}
+	floodLimit := scaledRateLimit(limit, multiplier)
+	key := s.rateLimitKey("ip:"+ip.String(), "flood_"+class)
+	classAllowed, _ := s.limiter.allow(key, floodLimit, windowSeconds, now)
+	globalLimit := s.cfg.Server.RateLimit.GlobalBurst
+	if globalLimit < 1 {
+		globalLimit = 240
+	}
+	globalAllowed, _ := s.limiter.allow(s.rateLimitKey("ip:"+ip.String(), "flood_global"), scaledRateLimit(globalLimit, multiplier), windowSeconds, now)
+	if !classAllowed || !globalAllowed {
+		duration, parseErr := time.ParseDuration(policy.BlockDuration)
+		if parseErr != nil || duration <= 0 {
+			duration = time.Hour
+		}
+		if s.addTemporaryIPBlock(ip, "request flood", duration, now) {
+			s.auditRequest(r, "abuse.request_flood", "system", map[string]any{
+				"ip": ip.String(), "reason": "request flood", "duration": duration.String(),
+			})
+			s.sendRequestFloodAlert(ip.String(), duration)
+		}
+	}
+}
+
+func (s *Server) sendRequestFloodAlert(ip string, duration time.Duration) {
+	if s == nil || s.cfg == nil || s.cfg.Server.Security.AbuseDetection.AutoAlert == nil || !*s.cfg.Server.Security.AbuseDetection.AutoAlert ||
+		!s.cfg.Server.Notifications.Email.Events.SecurityAlert || s.mailer == nil || !s.mailer.Status().Enabled || strings.TrimSpace(s.cfg.Server.Contact.Admin.Email) == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	err := s.mailer.Send(ctx, "security_alert", strings.TrimSpace(s.cfg.Server.Contact.Admin.Email), map[string]string{
+		"event": "Request flood auto-blocked", "ip": ip, "details": "Temporary block duration: " + duration.String(),
+	})
+	if err != nil {
+		log.Printf("[WARN] Could not send request flood security alert: %v", err)
+	}
 }
 
 func (s *Server) rateLimitIdentity(r *http.Request) string {

@@ -38,6 +38,29 @@ func TestRateLimiterUsesTwoWindowCounter(t *testing.T) {
 	}
 }
 
+func TestAPIAbuseThrottlesTokenWithoutBlockingSharedIP(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.RateLimit.Read = config.RateLimitWindowConfig{Requests: 1, Window: 60}
+	server := New(cfg, nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/about", nil)
+	request.RemoteAddr = "192.0.2.40:1234"
+	now := time.Unix(1_700_000_000, 0).UTC()
+	for attempt := 1; attempt <= 10; attempt++ {
+		if abused, _ := server.detectAPIAbuse(request, "token:first", "read", 1, now); abused {
+			t.Fatalf("token was throttled on request %d, before exceeding the 10x threshold", attempt)
+		}
+	}
+	if abused, retry := server.detectAPIAbuse(request, "token:first", "read", 1, now); !abused || retry < 1 {
+		t.Fatal("token was not throttled after exceeding the 10x threshold")
+	}
+	if len(server.temporaryIPBlocks) != 0 {
+		t.Fatalf("API abuse added shared-IP blocks: %#v", server.temporaryIPBlocks)
+	}
+	if abused, _ := server.detectAPIAbuse(request, "token:second", "read", 1, now); abused {
+		t.Fatal("one token's abuse affected another token")
+	}
+}
+
 func TestRateLimitMiddlewareAppliesReadWriteHealthAndGlobalClasses(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Server.RateLimit.Read = config.RateLimitWindowConfig{Requests: 1, Window: 60}

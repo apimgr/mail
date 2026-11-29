@@ -51,6 +51,9 @@ func TestLoadAppliesDefaultsAndExpandsEnvironment(t *testing.T) {
 	if cfg.Server.Security.Reports.RetentionDays != 365 {
 		t.Fatalf("security report retention default = %d, want 365", cfg.Server.Security.Reports.RetentionDays)
 	}
+	if cfg.Server.Security.AbuseDetection.AutoBlockIP == nil || !*cfg.Server.Security.AbuseDetection.AutoBlockIP || cfg.Server.Security.AbuseDetection.AutoAlert == nil || !*cfg.Server.Security.AbuseDetection.AutoAlert {
+		t.Fatalf("abuse detection defaults = %#v", cfg.Server.Security.AbuseDetection)
+	}
 	if cfg.Server.Update.Branch != "stable" || cfg.Server.Update.AutoInstall || cfg.Server.Update.DeferDays != 0 {
 		t.Fatalf("update defaults = %#v", cfg.Server.Update)
 	}
@@ -78,6 +81,27 @@ func TestLoadAppliesDefaultsAndExpandsEnvironment(t *testing.T) {
 	}
 	if Get() != cfg || GetConfigPath() != path {
 		t.Fatal("global config state was not updated")
+	}
+}
+
+func TestIPAccessValidationNormalizesAndSkipsInvalidEntries(t *testing.T) {
+	security := SecurityConfig{
+		Allowlist: []IPAccessEntry{
+			{CIDR: " 192.0.2.10 ", Description: " Monitoring "},
+			{CIDR: "10.0.0.0/7"},
+			{CIDR: "not-an-address"},
+		},
+		BlockedIPs: []IPAccessEntry{{CIDR: "198.51.100.10"}},
+	}
+	validateIPAccessConfig(&security)
+	if len(security.Allowlist) != 1 || security.Allowlist[0].CIDR != "192.0.2.10/32" || security.Allowlist[0].Description != "Monitoring" {
+		t.Fatalf("validated allowlist = %#v", security.Allowlist)
+	}
+	if len(security.BlockedIPs) != 1 || security.BlockedIPs[0].CIDR != "198.51.100.10/32" {
+		t.Fatalf("validated blocked IPs = %#v", security.BlockedIPs)
+	}
+	if security.AbuseDetection.RequestFlood.Multiplier != 10 || security.AbuseDetection.RequestFlood.Window != "60s" || security.AbuseDetection.RequestFlood.BlockDuration != "1h" || security.AbuseDetection.AutoBlockIP == nil || !*security.AbuseDetection.AutoBlockIP || security.AbuseDetection.AutoAlert == nil || !*security.AbuseDetection.AutoAlert {
+		t.Fatalf("abuse detection defaults = %#v", security.AbuseDetection)
 	}
 }
 

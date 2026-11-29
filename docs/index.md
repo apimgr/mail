@@ -20,11 +20,14 @@ database-aware health and application metadata routes:
 - `/server/about`, `/server/privacy`, `/server/contact`, `/server/help`,
   `/server/help/mcp`, `/server/terms`, `/server/dpo`
 - `/server/security`, `/server/security/policy`, `/server/security/thanks`
+- `/server/security/report/{tracking_id}` for researcher status links, usable
+  once per UTC day and expiring 30 days after report closure
 - `/server/preferences`, `/server/preferences/sync`, `/server/docs/swagger`,
   `/server/docs/graphql`, `/server/preferences/tokens`
 - `/manifest.json`, `/sw.js`, and versioned `/static/*` assets
 - `/robots.txt`, `/sitemap.xml`, `/feed.xml`, `/rss.xml`, `/llms.txt`,
-  `/.well-known/security.txt`, and `/.well-known/llms.txt`
+  `/.well-known/security.txt`, `/.well-known/llms.txt`, and
+  `/.well-known/pgp-key.asc` when an active validated project key is available
 - `GET /server/healthz`
 - `GET /healthz` only when `server.healthz.root.enabled` is true
 - `GET /api/healthz`
@@ -44,6 +47,9 @@ database-aware health and application metadata routes:
   `/api/v1/forwards`
 - Operator-protected Postfix queue list/detail/actions and queue statistics under
   `/api/v1/queue` and `/api/v1/stats/queue`
+- Operator-protected delivery and spam/virus statistics under
+  `/api/v1/stats/delivery` and `/api/v1/stats/spam`, plus sanitized log reads
+  under `/api/v1/logs/{component}`
 - Owner-token list, reveal, creation, rotation, update, revocation, and initial
   issuance routes under `/api/v1/server/preferences/tokens`
 
@@ -58,10 +64,12 @@ process when available, with a configured SAM bridge as fallback. Overlay
 health reports startup and bootstrap state; network bootstrap may take several
 minutes. GeoIP providers are not implemented; health is not a production
 readiness signal.
-Mail management pages, Unix mail-account management, live MTA synchronization,
-component configuration, delivery/spam statistics, and log routes remain
-incomplete. Postfix queue operations require the server process to have the
-permissions Postfix requires.
+Browser pages for managing mail records, Unix mail-account management, live MTA
+synchronization, transport rules, and component configuration remain
+incomplete. Delivery, spam/virus, and period-based queue statistics and
+operator-protected sanitized log reads are available through the API and CLI.
+Postfix queue operations require the server process to have the permissions
+Postfix requires.
 The GraphiQL explorer at `/server/docs/graphql` uses locally served assets and
 the operator-authenticated, read-only GraphQL endpoint. See the [API guide](api.md)
 for its current mail query surface and limits.
