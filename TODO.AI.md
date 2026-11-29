@@ -244,13 +244,12 @@ its implementation is complete and committed.
   now performs forward-only status changes, comment/date/severity updates,
   closure timestamps, and opt-in hall-of-fame insertion transactionally;
   maintenance export writes only stored ciphertext with mode `0600` and refuses
-  to overwrite files. The current uncommitted worktree now sends full reports
-  to the security address encrypted with the active project PGP key, or as an
+  to overwrite files. Security-report submissions send full reports to the
+  security address encrypted with the active project PGP key, or as an
   AES-256-GCM attachment with a warning when no key exists. An explicitly empty
   security address falls back to a summary-only admin email. Status changes
   email the researcher with only tracking ID and status. The wrapped project
-  gate passes; keep this checklist open until these changes are committed and
-  remaining disclosure requirements are complete.
+  gate has passed; remaining disclosure requirements are incomplete.
   The shared page registry covers the current server-rendered GET routes and
   drives sub-page routes, hub/footer links, the help API list, and sitemap
   inclusion. Feature-enabled predicates control route registration and sitemap
