@@ -530,6 +530,11 @@ func TestPageTemplateFor(t *testing.T) {
 		{path: "/missing-page", titleKey: "page.error.title", want: "page.error"},
 		{path: "/server/help", titleKey: "page.help.title", want: "page.help"},
 		{path: "/server/help/mcp", titleKey: "page.mcp.title", want: "page.help-mcp"},
+		{path: "/server/preferences", titleKey: "nav.preferences", want: "page.preferences"},
+		{path: "/server/preferences/sync", titleKey: "preferences.sync.title", want: "page.preferences-sync"},
+		{path: "/server/preferences/tokens", titleKey: "tokens.title", want: "page.tokens"},
+		{path: "/server/docs/graphql", titleKey: "page.graphql.title", want: "page.graphql"},
+		{path: "/server/docs/swagger", titleKey: "page.swagger.title", want: "page.swagger"},
 	}
 	for _, test := range tests {
 		t.Run(test.path+"/"+test.titleKey, func(t *testing.T) {

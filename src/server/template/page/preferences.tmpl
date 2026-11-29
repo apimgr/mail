@@ -1,0 +1,45 @@
+{{define "page.preferences"}}
+      {{if and .Preferences (not .Sync)}}
+      <section class="section-card" aria-labelledby="preferences-title">
+        <h2 id="preferences-title">{{t .Lang "nav.preferences"}}</h2>
+        <p>{{t .Lang "preferences.lead"}}</p>
+        {{if .ErrorKey}}<p role="alert">{{t .Lang .ErrorKey}}</p>{{end}}
+        <form method="post" action="{{path "/server/preferences"}}">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <input type="hidden" name="consent_form" value="1">
+          <input type="hidden" name="redirect" value="{{.CancelTarget}}">
+          <h3 class="form-section-heading" id="preferences-appearance">{{t .Lang "preferences.appearance.title"}}</h3>
+          <label for="theme">{{t .Lang "preferences.theme.label"}}</label>
+          <select id="theme" name="theme">
+            <option value="auto" {{if eq .Theme ""}}selected{{end}}>{{t .Lang "preferences.theme.auto"}}</option>
+            <option value="light" {{if eq .Theme "light"}}selected{{end}}>{{t .Lang "preferences.theme.light"}}</option>
+            <option value="dark" {{if eq .Theme "dark"}}selected{{end}}>{{t .Lang "preferences.theme.dark"}}</option>
+          </select>
+          <h3 class="form-section-heading" id="language">{{t .Lang "preferences.language.title"}}</h3>
+          <label for="language-select">{{t .Lang "preferences.language.label"}}</label>
+          <select id="language-select" name="lang">
+            <option value="auto" {{if .AutomaticLang}}selected{{end}}>{{t .Lang "preferences.language.auto"}} ({{.AutomaticLanguageName}})</option>
+            {{range .Languages}}<option value="{{.Code}}" lang="{{.Code}}" {{if and (not $.AutomaticLang) (eq $.Lang .Code)}}selected{{end}}>{{.Native}}</option>{{end}}
+          </select>
+          <fieldset id="privacy">
+            <legend>{{t .Lang "preferences.privacy.title"}}</legend>
+            <label><input type="checkbox" checked disabled> {{t .Lang "preferences.cookies.essential"}}</label>
+            <label><input type="checkbox" name="consent_preferences" {{if .ConsentPreferences}}checked{{end}}> {{t .Lang "preferences.cookies.preferences"}}</label>
+            <label><input type="checkbox" name="consent_analytics" {{if .ConsentAnalytics}}checked{{end}}> {{t .Lang "preferences.cookies.analytics"}}</label>
+            {{if .DataSold}}<label><input type="checkbox" name="ccpa_opt_out" {{if .CCPAOptOut}}checked{{end}}> {{t .Lang "preferences.ccpa"}}</label>{{end}}
+          </fieldset>
+          <div class="form-actions preferences-actions">
+            <button class="btn-primary" type="submit">{{t .Lang "preferences.save"}}</button>
+            <a class="btn-secondary" href="{{.CancelTarget}}">{{t .Lang "preferences.cancel"}}</a>
+            <div class="preferences-reset-group"><button class="btn-danger preferences-reset" type="button" popovertarget="reset-warning">{{t .Lang "preferences.reset"}}</button></div>
+          </div>
+          <div id="reset-warning" popover>
+            <h2>{{t .Lang "preferences.reset.title"}}</h2>
+            <p>{{t .Lang "preferences.reset.warning"}}</p>
+            <button type="button" popovertarget="reset-warning" popovertargetaction="hide">{{t .Lang "preferences.reset.keep"}}</button>
+            <button class="btn-danger" type="submit" name="action" value="reset">{{t .Lang "preferences.reset.confirm"}}</button>
+          </div>
+        </form>
+      </section>
+      <section class="section-card" aria-labelledby="more-preferences"><h2 id="more-preferences">{{t .Lang "preferences.more"}}</h2><ul class="hub-list">{{range .MorePreferences}}<li><a class="hub-link" href="{{path .Path}}"><span class="hub-title">{{t $.Lang .TitleKey}}</span><span class="hub-desc">{{t $.Lang .DescriptionKey}}</span></a></li>{{end}}</ul></section>
+      {{end}}{{end}}

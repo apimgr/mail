@@ -200,10 +200,10 @@ its implementation is complete and committed.
   worker template, manifest, and static assets
   now use AI.md's `src/server/template/` and `src/server/static/` locations.
   Shared head, script, navigation, header, and footer partials are implemented;
-  dedicated home, About, Privacy, Terms, Contact, Help, MCP Help, Security
-  Overview, policy, acknowledgments and report-status, DPO, health, and themed
-  error page templates are implemented, while other page content remains in the generic layout and
-  still needs per-route templates. The health page shares its runtime result
+  dedicated home, About, Privacy, Terms, Contact, Help, MCP Help, Preferences,
+  Sync, Tokens, GraphQL, Swagger, Security Overview, policy, acknowledgments and
+  report-status, DPO, health, and themed error page templates are implemented.
+  Remaining page content still needs per-route templates. The health page shares its runtime result
   across HTML/text/JSON, and the privacy page renders its
   configured data, cookies, retention, tracking, third parties, rights and
   CCPA controls. Built-in collection, usage, and security text now uses the

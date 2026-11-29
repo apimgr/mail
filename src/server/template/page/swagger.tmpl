@@ -1,0 +1,8 @@
+{{define "page.swagger"}}
+      {{if .SwaggerEndpoint}}
+      <section class="section-card" aria-labelledby="swagger-title">
+        <h2 id="swagger-title">{{t .Lang "page.swagger.title"}}</h2>
+        <div id="swagger-ui" data-endpoint="{{path .SwaggerEndpoint}}" data-theme="{{.Theme}}"></div>
+        <noscript><p role="status">{{t .Lang "swagger.noscript.body"}}</p><p><a href="{{path .SwaggerEndpoint}}">{{t .Lang "swagger.noscript.link"}}</a></p></noscript>
+      </section>
+      {{end}}{{end}}

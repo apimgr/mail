@@ -1,0 +1,12 @@
+{{define "page.preferences-sync"}}
+      {{if .Sync}}
+      <section class="section-card" aria-labelledby="preference-sync">
+        <h2 id="preference-sync">{{t .Lang "preferences.sync.export"}}</h2>
+        <label for="sync-url">{{t .Lang "preferences.sync.link"}}</label><div class="copy-value"><input id="sync-url" readonly value="{{.SyncURL}}"><button type="button" class="copy-btn" data-copy="sync-url">{{t .Lang "preferences.copy"}}</button></div>
+        <label for="sync-code">{{t .Lang "preferences.sync.code"}}</label><div class="copy-value"><input id="sync-code" readonly value="{{.SyncCode}}"><button type="button" class="copy-btn" data-copy="sync-code">{{t .Lang "preferences.copy"}}</button></div>
+        <form method="post" action="{{path "/server/preferences/sync"}}">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
+          <label for="sync-import">{{t .Lang "preferences.sync.import"}}</label><input id="sync-import" name="code" autocomplete="off">
+          <button type="submit">{{t .Lang "preferences.sync.import"}}</button>
+        </form>
+      </section>{{end}}{{end}}

@@ -1394,6 +1394,16 @@ func pageTemplateFor(path, titleKey string) string {
 		return "page.help"
 	case "/server/help/mcp":
 		return "page.help-mcp"
+	case "/server/preferences":
+		return "page.preferences"
+	case "/server/preferences/sync":
+		return "page.preferences-sync"
+	case "/server/preferences/tokens":
+		return "page.tokens"
+	case "/server/docs/graphql":
+		return "page.graphql"
+	case "/server/docs/swagger":
+		return "page.swagger"
 	case "/server/terms":
 		return "page.terms"
 	case "/server/dpo":

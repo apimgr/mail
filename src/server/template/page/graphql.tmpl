@@ -1,0 +1,9 @@
+{{define "page.graphql"}}
+      {{if .GraphQLEndpoint}}
+      <section class="section-card api-explorer" aria-labelledby="graphql-explorer-title">
+        <h2 id="graphql-explorer-title">{{t .Lang "graphql.status.title"}}</h2>
+        <p>{{t .Lang "graphql.status.body"}} <a href="{{path .GraphQLEndpoint}}">{{t .Lang "page.graphql.title"}}</a></p>
+        <noscript><p role="status">{{t .Lang "graphql.status.body"}} <a href="{{path .GraphQLEndpoint}}">{{t .Lang "page.graphql.title"}}</a></p></noscript>
+        <div id="graphiql" data-endpoint="{{path .GraphQLEndpoint}}" aria-label="{{t .Lang "page.graphql.title"}}"></div>
+      </section>
+      {{end}}{{end}}
