@@ -37,9 +37,11 @@ its implementation is complete and committed.
   server routes and full config management remain incomplete. The server
   updater now supports stable/beta/devel channel selection, paginated release
   checks through the running version, bounded streamed binary downloads,
-  SHA-256 verification, and replacement;
-  scheduled staging, privileged re-verification, defer/auto-install policy,
-  notifications, and service-manager restart behavior remain incomplete.
+  SHA-256 verification, and replacement. Scheduled checks apply defer policy,
+  stage updates as the service user, and let a root-started restart re-fetch
+  the official checksum before replacement; failure cleanup and operator
+  notifications are implemented. Supervisor restart behavior and broader
+  service-manager/platform verification remain incomplete.
 
 ## Data, security, and API
 
@@ -326,10 +328,11 @@ its implementation is complete and committed.
   model. Fourteen required tasks are registered and per-task enabled/schedule
   policy plus exponential retries are implemented; Tor/I2P tasks are omitted
   because the scheduler is not given their feature state. Retired PGP key
-  cleanup is implemented. Retry attempts are
-  still in-memory. Owner idle purge and functional providers for certificate,
-  GeoIP, blocklist, keyserver, CVE, update, log rotation,
-  backup, disk monitoring, and other external tasks remain incomplete.
+  cleanup, configured log rotation, and disk-space monitoring are implemented.
+  Disk alerts deduplicate by filesystem volume, repeat at the configured
+  interval, and clear after recovery. Retry attempts are still in-memory.
+  Owner idle purge and functional providers for certificate, GeoIP, blocklist,
+  CVE, and daily/hourly backups remain incomplete.
 
 ## Build, packaging, and release
 
@@ -346,11 +349,12 @@ its implementation is complete and committed.
   integration. Dockerfiles, Compose files, OCI annotations, and the basic
   isolated Docker test harness now exist. Both production and development
   Dockerfiles build successfully; the production image contains the required
-  runtime tools. The production image runtime probe returned Tor and I2P as
-  disabled. This contradicts PART 26's Tor health contract, PART 31.1's
-  auto-enable rule, and PART 31.2's application-container I2P default. Tor/I2P
-  process management and runtime bootstrap are not implemented. CI image
-  publishing and the remaining service/Valkey integration are also incomplete.
+  runtime tools. Production health now reports live Tor and I2P lifecycle
+  states and hides hostnames unless the matching exposure setting is enabled.
+  The latest Docker smoke run skipped Tor bootstrap because this network could
+  not reach the Tor network; I2P reached a healthy managed-provider state in the
+  production image probe. CI image publishing and remaining service/Valkey
+  integration are incomplete.
 - [ ] Finish CI and release alignment from AI.md PART 27: verify the workflows
   on every provider, satisfy CODEOWNERS and branch-protection rules, complete
   the release flow, and resolve post-push CI results. GitHub private
@@ -360,16 +364,18 @@ its implementation is complete and committed.
   five providers; `act --list` accepts every GitHub workflow, the CI action-pin
   policy is locally verified, and ShellCheck passes. The artifact assertion
   now checks for eight server and eight CLI binaries. Hosted CI, Devel Build,
-  and Docker runs for `b7d7000b029d` succeeded; provider release workflows and
-  branch-protection verification remain.
+  and Docker runs for commit `ea0b1e6b8aba` are in progress; provider release
+  workflows and branch-protection verification remain.
 - [ ] Expand the unit, integration, browser, and cross-platform coverage
   required by AI.md PART 28. The latest wrapped `make test` gate passed with 60.1%
   statement coverage; the Docker server/client smoke suite now sets a reserved
-  test `DOMAIN` and passed. Incus and browser E2E coverage and tests for
+  test `DOMAIN` and passed. Tor bootstrap was skipped because the current
+  network cannot reach Tor; the suite verified I2P and the app health contract.
+  Incus and browser E2E coverage and tests for
   complete product behavior are missing. Production and development image
   builds and all three Compose config checks pass. The production image's
-  required runtime-tool check passes; the required Tor and application-container
-  I2P health behavior remain incomplete because health reports both disabled.
+  required runtime-tool check passes; complete healthy Tor bootstrap remains
+  unverified on this network.
 
 ## Documentation and compliance
 
