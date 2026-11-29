@@ -509,3 +509,23 @@ func hasClass(classList, target string) bool {
 	}
 	return false
 }
+
+func TestPageTemplateFor(t *testing.T) {
+	tests := []struct {
+		path     string
+		titleKey string
+		want     string
+	}{
+		{path: "/", want: "page.index"},
+		{path: "/server/healthz", want: "page.healthz"},
+		{path: "/missing-page", titleKey: "page.error.title", want: "page.error"},
+		{path: "/server/about", titleKey: "page.about.title", want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.path+"/"+test.titleKey, func(t *testing.T) {
+			if got := pageTemplateFor(test.path, test.titleKey); got != test.want {
+				t.Errorf("pageTemplateFor(%q, %q) = %q, want %q", test.path, test.titleKey, got, test.want)
+			}
+		})
+	}
+}

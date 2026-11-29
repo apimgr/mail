@@ -1,0 +1,5 @@
+{{define "page.error"}}<section class="section-card error-page" aria-labelledby="error-status">
+        <h2 id="error-status">{{.StatusCode}} · {{t .Lang "page.error.title"}}</h2>
+        {{range .Sections}}<p>{{t $.Lang .BodyKey}}</p>{{end}}
+        <p><a class="btn-primary" href="{{path "/"}}">{{t .Lang "error.home.title"}}</a></p>
+      </section>{{end}}

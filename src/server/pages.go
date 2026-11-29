@@ -46,6 +46,8 @@ type pageLink struct {
 }
 
 type pageContent struct {
+	PageTemplate           string
+	StatusCode             int
 	TitleKey               string
 	DescriptionKey         string
 	GraphQLEndpoint        string
@@ -251,7 +253,8 @@ func newPageRenderer() *pageRenderer {
 		"checkClass":     healthCheckClass,
 	}
 	r.templates, r.parseErr = template.New("public").Funcs(funcs).ParseFS(webAssets,
-		"template/layout/*.tmpl", "template/partial/*.tmpl", "template/partial/public/*.tmpl")
+		"template/layout/*.tmpl", "template/partial/*.tmpl", "template/partial/public/*.tmpl",
+		"template/page/index.tmpl", "template/page/healthz.tmpl", "template/page/error.tmpl")
 	var err error
 	r.catalog, err = i18n.Load()
 	if err != nil && r.parseErr == nil {
@@ -269,7 +272,8 @@ func (r *pageRenderer) templatesForRequest(pathFunc func(string) string) (*templ
 		"checkClass":     healthCheckClass,
 	}
 	return template.New("public").Funcs(funcs).ParseFS(webAssets,
-		"template/layout/*.tmpl", "template/partial/*.tmpl", "template/partial/public/*.tmpl")
+		"template/layout/*.tmpl", "template/partial/*.tmpl", "template/partial/public/*.tmpl",
+		"template/page/index.tmpl", "template/page/healthz.tmpl", "template/page/error.tmpl")
 }
 
 func (p *pageRenderer) translate(lang, key string) string {
@@ -1200,6 +1204,8 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, status int, 
 		return
 	}
 	page.Lang = s.pageLanguage(w, r)
+	page.PageTemplate = pageTemplateFor(r.URL.Path, page.TitleKey)
+	page.StatusCode = status
 	page.BaseURL = s.requestBasePath(r)
 	if page.NoIndex {
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
@@ -1363,6 +1369,20 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, status int, 
 	w.WriteHeader(status)
 	if err := templates.ExecuteTemplate(w, "public", page); err != nil {
 		renderFallbackError(w, r, http.StatusInternalServerError)
+	}
+}
+
+func pageTemplateFor(path, titleKey string) string {
+	if titleKey == "page.error.title" {
+		return "page.error"
+	}
+	switch path {
+	case "/":
+		return "page.index"
+	case "/server/healthz":
+		return "page.healthz"
+	default:
+		return ""
 	}
 }
 

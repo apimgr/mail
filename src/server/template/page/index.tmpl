@@ -1,0 +1,8 @@
+{{define "page.index"}}{{range .Sections}}
+      <section class="section-card" aria-labelledby="{{.ID}}">
+        <h2 id="{{.ID}}">{{t $.Lang .HeadingKey}}</h2>
+        <p>{{t $.Lang .BodyKey}}</p>
+        {{if .Links}}<ul class="hub-list">{{range .Links}}<li><a href="{{path .Path}}">{{t $.Lang .LabelKey}}</a></li>{{end}}</ul>{{end}}
+        {{if .Email}}<p>{{t $.Lang "contact.abuse.email_intro"}} <a href="mailto:{{.Email}}">{{.Email}}</a></p>{{end}}
+      </section>
+      {{end}}{{end}}

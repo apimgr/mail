@@ -1,0 +1,36 @@
+{{define "page.healthz"}}{{with .Health}}
+      <section class="section-card health-header" aria-labelledby="health-project-title">
+        <h2 id="health-project-title">📦 {{.Project.Name}}</h2>
+        <p class="tagline">{{.Project.Tagline}}</p>
+        <p>{{.Project.Description}}</p>
+      </section>
+      <div class="status-banner {{if eq .Status "healthy"}}status-ok{{else if eq .Status "degraded"}}status-warning{{else}}status-error{{end}}" role="status">
+        <span class="status-icon" aria-hidden="true">{{if eq .Status "healthy"}}✅{{else if eq .Status "degraded"}}⚠️{{else}}❌{{end}}</span>
+        <span class="status-text">{{t $.Lang (printf "health.state.%s" .Status)}}</span>
+      </div>
+      <section class="section-card" aria-labelledby="health-version"><h2 id="health-version">{{t $.Lang "health.version_build"}}</h2>
+        <dl class="key-value-list"><dt>{{t $.Lang "health.version"}}</dt><dd><code>{{.Version}}</code></dd><dt>{{t $.Lang "health.go_version"}}</dt><dd><code>{{.GoVersion}}</code></dd><dt>{{t $.Lang "health.build"}}</dt><dd><code>{{.Build.Commit}}</code> {{if eq .Build.Date "unknown"}}{{t $.Lang "health.unavailable"}}{{else}}<time datetime="{{.Build.Date}}">{{humanTimestamp $.Lang .Build.Date}}</time>{{end}}</dd></dl>
+      </section>
+      <section class="section-card" aria-labelledby="health-runtime"><h2 id="health-runtime">{{t $.Lang "health.runtime"}}</h2>
+        <dl class="key-value-list"><dt>{{t $.Lang "health.uptime"}}</dt><dd>{{$.UptimeHuman}}</dd><dt>{{t $.Lang "health.mode"}}</dt><dd><span class="badge badge-{{.Mode}}">{{t $.Lang (printf "health.mode.%s" .Mode)}}</span></dd><dt>{{t $.Lang "health.checked"}}</dt><dd><time datetime="{{.Timestamp.Format "2006-01-02T15:04:05Z07:00"}}">{{humanTimestamp $.Lang (.Timestamp.Format "2006-01-02T15:04:05Z07:00")}}</time></dd></dl>
+      </section>
+      <section class="section-card" aria-labelledby="health-features"><h2 id="health-features">{{t $.Lang "health.features"}}</h2>
+        <ul class="feature-list">
+          <li class="{{if .Features.Tor.Enabled}}feature-enabled{{else}}feature-disabled{{end}}">🧅 {{t $.Lang "health.feature.tor"}}: {{t $.Lang (printf "health.state.%s" .Features.Tor.Status)}}{{if .Features.Tor.Hostname}}<div class="code-block"><code class="code-content">{{.Features.Tor.Hostname}}</code><button type="button" class="copy-btn" data-copy="{{.Features.Tor.Hostname}}">{{t $.Lang "preferences.copy"}}</button></div>{{end}}</li>
+          {{if .Features.I2P.Enabled}}<li class="feature-enabled">🔗 {{t $.Lang "health.feature.i2p"}}: {{t $.Lang (printf "health.state.%s" .Features.I2P.Status)}}<div class="code-block"><code class="code-content">{{.Features.I2P.Hostname}}</code><button type="button" class="copy-btn" data-copy="{{.Features.I2P.Hostname}}">{{t $.Lang "preferences.copy"}}</button></div></li>{{else}}<li class="feature-disabled">🔗 {{t $.Lang "health.feature.i2p"}}: {{t $.Lang "health.state.disabled"}}</li>{{end}}
+          <li class="{{if .Features.GeoIP}}feature-enabled{{else}}feature-disabled{{end}}">🌍 {{t $.Lang "health.feature.geoip"}}</li>
+        </ul>
+      </section>
+      <section class="section-card" aria-labelledby="health-checks"><h2 id="health-checks">{{t $.Lang "health.components"}}</h2>
+        <div class="table-wrapper"><table class="data-table"><thead><tr><th>{{t $.Lang "health.component"}}</th><th>{{t $.Lang "health.status_label"}}</th></tr></thead><tbody>
+          <tr><td>{{t $.Lang "health.database"}}</td><td><span class="status {{if eq .Checks.Database "ok"}}status-ok{{else}}status-error{{end}}">{{t $.Lang (printf "health.check.%s" .Checks.Database)}}</span></td></tr>
+          <tr><td>{{t $.Lang "health.cache"}}</td><td><span class="status {{checkClass .Checks.Cache}}">{{t $.Lang (printf "health.check.%s" .Checks.Cache)}}</span></td></tr>
+          <tr><td>{{t $.Lang "health.disk"}}</td><td><span class="status {{checkClass .Checks.Disk}}">{{t $.Lang (printf "health.check.%s" .Checks.Disk)}}</span></td></tr>
+          <tr><td>{{t $.Lang "health.scheduler"}}</td><td><span class="status {{checkClass .Checks.Scheduler}}">{{t $.Lang (printf "health.check.%s" .Checks.Scheduler)}}</span></td></tr>
+          {{if .Checks.Tor}}<tr><td>{{t $.Lang "health.feature.tor"}}</td><td><span class="status {{checkClass .Checks.Tor}}">{{t $.Lang (printf "health.check.%s" .Checks.Tor)}}</span></td></tr>{{end}}
+        </tbody></table></div>
+      </section>
+      <section class="section-card" aria-labelledby="health-stats"><h2 id="health-stats">{{t $.Lang "health.statistics"}}</h2>
+        <dl class="key-value-list"><dt>{{t $.Lang "health.requests_total"}}</dt><dd>{{formatCount $.Lang .Stats.RequestsTotal}}</dd><dt>{{t $.Lang "health.requests_24h"}}</dt><dd>{{formatCount $.Lang .Stats.Requests24h}}</dd><dt>{{t $.Lang "health.active_connections"}}</dt><dd>{{formatCount $.Lang .Stats.ActiveConns}}</dd></dl>
+      </section>
+      {{end}}{{end}}
