@@ -431,6 +431,25 @@ func TestLogRotationScheduleAlwaysUsesUTC(t *testing.T) {
 	}
 }
 
+func TestLogRotationSavedNextRunIsNormalizedToUTC(t *testing.T) {
+	location, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, time.November, 28, 23, 0, 0, 0, location)
+	localScheduled := time.Date(2026, time.November, 29, 0, 0, 0, 0, location)
+	if _, valid := validSavedNextRun("log_rotation", "0 0 * * *", localScheduled, now, time.Hour); valid {
+		t.Fatal("legacy local-time log rotation schedule was preserved")
+	}
+	utcScheduled := time.Date(2026, time.November, 29, 0, 0, 0, 0, time.UTC)
+	if got, valid := validSavedNextRun("log_rotation", "0 0 * * *", utcScheduled, now, time.Hour); !valid || !got.Equal(utcScheduled) {
+		t.Fatalf("valid UTC saved schedule = %s, %v", got, valid)
+	}
+	if got, valid := validSavedNextRun("log_rotation", "0 0 * * *", localScheduled, localScheduled.Add(30*time.Minute), time.Hour); !valid || !got.Equal(localScheduled) {
+		t.Fatalf("recent missed local schedule was not retained for catch-up: %s, %v", got, valid)
+	}
+}
+
 func TestSchedulerRetriesConfiguredFailuresWithExponentialBackoff(t *testing.T) {
 	enabled := true
 	s, err := New(nil, config.SchedulerConfig{Tasks: map[string]config.SchedulerTaskConfig{

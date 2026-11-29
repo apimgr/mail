@@ -483,7 +483,10 @@ func (s *Scheduler) RegisterTask(id, name, schedule string, handler TaskHandler,
 		task.LastStatus = saved.LastStatus
 		task.LastError = saved.LastError
 		if saved.Schedule == schedule && saved.NextRun > 0 {
-			task.NextRun = time.Unix(saved.NextRun, 0)
+			savedNextRun := time.Unix(saved.NextRun, 0)
+			if nextRun, valid := validSavedNextRun(id, schedule, savedNextRun, time.Now(), s.catchUp); valid {
+				task.NextRun = nextRun
+			}
 		}
 		if saved.LastStatus == "running" {
 			task.LastStatus = "interrupted"
@@ -493,6 +496,23 @@ func (s *Scheduler) RegisterTask(id, name, schedule string, handler TaskHandler,
 	}
 
 	s.tasks[id] = task
+}
+
+func validSavedNextRun(id, schedule string, savedNextRun, now time.Time, catchUp time.Duration) (time.Time, bool) {
+	if id != "log_rotation" || strings.HasPrefix(schedule, "@every ") {
+		return savedNextRun, true
+	}
+	previous := savedNextRun.UTC().Add(-time.Second)
+	if next, ok := nextSpecialRun(schedule, previous); ok && next.Equal(savedNextRun.UTC()) {
+		return savedNextRun, true
+	}
+	if next, err := nextCronRun(schedule, previous); err == nil && next.Equal(savedNextRun.UTC()) {
+		return savedNextRun, true
+	}
+	if !savedNextRun.After(now) && now.Sub(savedNextRun) <= catchUp {
+		return savedNextRun, true
+	}
+	return time.Time{}, false
 }
 
 func taskCanBeDisabled(id string) bool {
