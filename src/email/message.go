@@ -3,12 +3,14 @@ package email
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"mime"
 	"mime/quotedprintable"
 	"net/mail"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -16,15 +18,23 @@ import (
 
 // Message is one individually addressed notification email.
 type Message struct {
-	FromName string
-	From     string
-	To       string
-	ReplyTo  string
-	Subject  string
-	Text     string
-	HTML     string
-	FQDN     string
-	Date     time.Time
+	FromName    string
+	From        string
+	To          string
+	ReplyTo     string
+	Subject     string
+	Text        string
+	HTML        string
+	FQDN        string
+	Date        time.Time
+	Attachments []Attachment
+}
+
+// Attachment is one validated MIME attachment.
+type Attachment struct {
+	Filename    string
+	ContentType string
+	Data        []byte
 }
 
 // BuildMessage serializes a standards-compliant, single-recipient MIME message.
@@ -61,6 +71,13 @@ func BuildMessage(message Message) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", fmt.Errorf("generate MIME boundary: %w", err)
 	}
+	alternativeBoundary := boundary
+	if len(message.Attachments) > 0 {
+		alternativeBoundary, err = randomHex(18)
+		if err != nil {
+			return nil, "", fmt.Errorf("generate MIME alternative boundary: %w", err)
+		}
+	}
 	messageID, err := randomHex(16)
 	if err != nil {
 		return nil, "", fmt.Errorf("generate Message-ID: %w", err)
@@ -83,7 +100,10 @@ func BuildMessage(message Message) ([]byte, string, error) {
 		{"Message-ID", "<" + messageID + "@" + strings.TrimSuffix(message.FQDN, ".") + ">"},
 		{"MIME-Version", "1.0"},
 		{"Auto-Submitted", "auto-generated"},
-		{"Content-Type", "multipart/alternative; boundary=\"" + boundary + "\""},
+		{"Content-Type", "multipart/alternative; boundary=\"" + alternativeBoundary + "\""},
+	}
+	if len(message.Attachments) > 0 {
+		headers[len(headers)-1].value = "multipart/mixed; boundary=\"" + boundary + "\""
 	}
 	if message.ReplyTo != "" {
 		replyTo, _ := parseMailbox(message.ReplyTo, true)
@@ -95,17 +115,65 @@ func BuildMessage(message Message) ([]byte, string, error) {
 		}
 	}
 	output.WriteString("\r\n")
-	if err := writeMIMEPart(&output, boundary, "text/plain", message.Text); err != nil {
+	if len(message.Attachments) > 0 {
+		output.WriteString("--" + boundary + "\r\n")
+		if err := writeHeader(&output, "Content-Type", "multipart/alternative; boundary=\""+alternativeBoundary+"\""); err != nil {
+			return nil, "", err
+		}
+		output.WriteString("\r\n")
+	}
+	if err := writeMIMEPart(&output, alternativeBoundary, "text/plain", message.Text); err != nil {
 		return nil, "", err
 	}
-	if err := writeMIMEPart(&output, boundary, "text/html", message.HTML); err != nil {
+	if err := writeMIMEPart(&output, alternativeBoundary, "text/html", message.HTML); err != nil {
 		return nil, "", err
 	}
-	output.WriteString("--" + boundary + "--\r\n")
+	output.WriteString("--" + alternativeBoundary + "--\r\n")
+	if len(message.Attachments) > 0 {
+		for _, attachment := range message.Attachments {
+			if err := writeAttachmentPart(&output, boundary, attachment); err != nil {
+				return nil, "", err
+			}
+		}
+		output.WriteString("--" + boundary + "--\r\n")
+	}
 	if err := checkLineLengths(output.Bytes()); err != nil {
 		return nil, "", err
 	}
 	return output.Bytes(), from.Address, nil
+}
+
+func writeAttachmentPart(output *bytes.Buffer, boundary string, attachment Attachment) error {
+	if attachment.Filename == "" || attachment.Filename != filepath.Base(attachment.Filename) || strings.ContainsAny(attachment.Filename, "/\\") || containsHeaderBreak(attachment.Filename) {
+		return ErrInvalidMessage
+	}
+	mediaType, params, err := mime.ParseMediaType(attachment.ContentType)
+	if err != nil || mediaType == "" || len(params) > 0 {
+		return ErrInvalidMessage
+	}
+	contentDisposition := mime.FormatMediaType("attachment", map[string]string{"filename": attachment.Filename})
+	output.WriteString("--" + boundary + "\r\n")
+	if err := writeHeader(output, "Content-Type", mediaType); err != nil {
+		return err
+	}
+	if err := writeHeader(output, "Content-Disposition", contentDisposition); err != nil {
+		return err
+	}
+	if err := writeHeader(output, "Content-Transfer-Encoding", "base64"); err != nil {
+		return err
+	}
+	output.WriteString("\r\n")
+	for start := 0; start < len(attachment.Data); start += 57 {
+		end := start + 57
+		if end > len(attachment.Data) {
+			end = len(attachment.Data)
+		}
+		output.WriteString(base64.StdEncoding.EncodeToString(attachment.Data[start:end]) + "\r\n")
+	}
+	if len(attachment.Data) == 0 {
+		output.WriteString("\r\n")
+	}
+	return nil
 }
 
 func parseMailbox(value string, requireAddrSpec bool) (*mail.Address, error) {

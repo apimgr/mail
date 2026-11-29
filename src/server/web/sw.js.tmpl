@@ -2,13 +2,15 @@
 
 const APP_NAME = {{.AppName}};
 const BUILD_STAMP = {{.Stamp}};
+const BASE_URL = {{printf "%q" .BaseURL}};
 const CACHE_NAME = APP_NAME + "-cache-" + BUILD_STAMP;
 const CACHE_PREFIX = APP_NAME + "-cache-";
 const STRINGS_CACHE = APP_NAME + "-offline-strings";
+const appPath = (value) => BASE_URL + value;
 const ASSETS = [
-  "/static/css/app.css?v={{.AssetStamp}}",
-  "/static/app.js?v={{.AssetStamp}}",
-  "/static/icons/mail.svg?v={{.AssetStamp}}"
+  appPath("/static/css/app.css?v={{.AssetStamp}}"),
+  appPath("/static/app.js?v={{.AssetStamp}}"),
+  appPath("/static/icons/mail.svg?v={{.AssetStamp}}")
 ];
 const NAV_TIMEOUT_MS = 8000;
 
@@ -31,7 +33,7 @@ self.addEventListener("message", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
-  if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
+  if (request.method !== "GET" || url.origin !== self.location.origin || url.pathname.startsWith(appPath("/api/"))) return;
 
   if (request.mode === "navigate") {
     const networkResponse = withTimeout(fetch(request), NAV_TIMEOUT_MS);
@@ -40,7 +42,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/static/")) {
+  if (url.pathname.startsWith(appPath("/static/"))) {
     event.respondWith(
       caches.match(request)
         .then((cached) => cached || fetch(request).then((response) => {
@@ -110,7 +112,7 @@ function escapeHtml(value) {
 async function offlineFallbackResponse() {
   let strings = DEFAULT_STRINGS;
   try {
-    const stored = await (await caches.open(STRINGS_CACHE)).match("/offline-strings.json");
+    const stored = await (await caches.open(STRINGS_CACHE)).match(appPath("/offline-strings.json"));
     if (stored) strings = Object.assign({}, DEFAULT_STRINGS, await stored.json());
   } catch (_) {
     strings = DEFAULT_STRINGS;

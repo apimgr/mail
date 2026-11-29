@@ -45,9 +45,12 @@ var globalVariables = map[string]struct{}{
 }
 
 var templateVariables = map[string][]string{
-	"security_alert":           {"event", "ip", "details"},
-	"security_report_received": {"tracking_id", "status_url"},
-	"backup_complete":          {"filename", "size"}, "backup_failed": {"filename", "error"},
+	"security_alert":               {"event", "ip", "details"},
+	"security_report_received":     {"tracking_id", "status_url"},
+	"security_report_received_pgp": {"notice"},
+	"security_report_maintainer":   {"notice", "encryption_warning"},
+	"security_report_status":       {"notice"},
+	"backup_complete":              {"filename", "size"}, "backup_failed": {"filename", "error"},
 	"ssl_expiring": {"expires_in", "expiry_date"}, "ssl_renewed": {"valid_until"},
 	"ssl_renewal_failed": {"error", "expires_in", "expiry_date", "next_retry"},
 	"scheduler_error":    {"task_name", "error", "next_run"},

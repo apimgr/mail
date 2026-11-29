@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apimgr/mail/src/config"
 	"github.com/apimgr/mail/src/database"
@@ -61,8 +62,12 @@ func TestMCPRequiresBearerAndProtocolHeaders(t *testing.T) {
 	cfg.Server.Token = "adm_test-operator-token"
 	handler := New(cfg, nil).Handler()
 	body := `{"jsonrpc":"2.0","id":1,"method":"tools/list","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}`
+	started := time.Now()
 	if got := mcpTestRequest(handler, "/api/v1/server/mcp", http.MethodPost, "", "tools/list", body); got.Code != http.StatusUnauthorized || got.Header().Get("WWW-Authenticate") == "" {
 		t.Fatalf("missing-token response = %d %s", got.Code, got.Body.String())
+	}
+	if elapsed := time.Since(started); elapsed < authFailureResponseFloor {
+		t.Fatalf("missing-token response returned in %s, want at least %s", elapsed, authFailureResponseFloor)
 	}
 	if got := mcpTestRequest(handler, "/api/v1/server/mcp", http.MethodPost, cfg.Server.Token, "tools/call", body); got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "-32020") {
 		t.Fatalf("mismatched-method response = %d %s", got.Code, got.Body.String())

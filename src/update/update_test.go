@@ -177,6 +177,15 @@ func TestParseChecksumAndVerify(t *testing.T) {
 	}
 }
 
+func TestInstallCLIRejectsNonHTTPSAndInvalidChecksums(t *testing.T) {
+	if err := InstallCLI(t.Context(), "http://mail.example/cli", strings.Repeat("a", sha256.Size*2)); err == nil || !strings.Contains(err.Error(), "HTTPS") {
+		t.Fatalf("HTTP CLI update error = %v", err)
+	}
+	if err := InstallCLI(t.Context(), "https://mail.example/cli", "not-a-checksum"); err == nil || !strings.Contains(err.Error(), "checksum is invalid") {
+		t.Fatalf("invalid checksum error = %v", err)
+	}
+}
+
 func TestSaveBranchPreservesOtherConfiguration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
 	if err := os.WriteFile(path, []byte("server:\n  port: 6443\n"), 0o600); err != nil {

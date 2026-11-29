@@ -108,6 +108,11 @@ func decryptSensitiveData(encoded, encodedKey string) ([]byte, error) {
 	return plaintext, nil
 }
 
+// DecryptSensitiveData decrypts an application-encrypted value for trusted maintenance workflows.
+func DecryptSensitiveData(encoded, encodedKey string) ([]byte, error) {
+	return decryptSensitiveData(encoded, encodedKey)
+}
+
 func encryptOwnerToken(token, encodedKey string) (string, error) {
 	if !validOwnerToken(token) {
 		return "", fmt.Errorf("invalid owner token")

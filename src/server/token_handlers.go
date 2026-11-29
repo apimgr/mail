@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/apimgr/mail/src/database"
 )
+
+type ownerTokenIdentityContextKey struct{}
 
 func (s *Server) handleIssuePrimaryToken(w http.ResponseWriter, r *http.Request) {
 	if !s.enforceStrictRateLimit(w, r) {
@@ -55,6 +58,7 @@ func (s *Server) handleIssuePrimaryToken(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleListOwnerTokens(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	if s.authFailureLocked(w, r) {
 		return
 	}
@@ -64,8 +68,7 @@ func (s *Server) handleListOwnerTokens(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !ok {
-		s.recordAuthFailure(r)
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "UNAUTHORIZED", "message": "Invalid credentials"})
+		s.writeInvalidCredentials(w, r, started, "")
 		return
 	}
 	if identity.Kind != "primary" {
@@ -94,7 +97,7 @@ func (s *Server) handleListOwnerTokens(w http.ResponseWriter, r *http.Request) {
 			name = record.Name.String
 		}
 		item := map[string]any{
-			"id": record.ID, "kind": record.Kind, "name": name,
+			"id": record.ID, "kind": record.Kind, "name": name, "scope": record.Scope,
 			"token_masked": masked, "created_at": time.Unix(record.CreatedAt, 0).UTC().Format(time.RFC3339),
 			"last_used_at": nullableTimestamp(record.LastUsedAt), "expires_at": nullableTimestamp(record.ExpiresAt), "status": status,
 		}
@@ -117,6 +120,7 @@ func (s *Server) handleListOwnerTokens(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRevealPrimaryToken(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	if s.authFailureLocked(w, r) {
 		return
 	}
@@ -129,8 +133,7 @@ func (s *Server) handleRevealPrimaryToken(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !ok {
-		s.recordAuthFailure(r)
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "UNAUTHORIZED", "message": "Invalid credentials"})
+		s.writeInvalidCredentials(w, r, started, "")
 		return
 	}
 	if identity.Kind != "primary" {
@@ -162,6 +165,9 @@ func nullableTimestamp(value sql.NullInt64) any {
 }
 
 func (s *Server) ownerBearerIdentity(r *http.Request) (database.OwnerTokenIdentity, bool, error) {
+	if identity, ok := r.Context().Value(ownerTokenIdentityContextKey{}).(database.OwnerTokenIdentity); ok {
+		return identity, true, nil
+	}
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 {
 		return database.OwnerTokenIdentity{}, false, nil
@@ -176,6 +182,41 @@ func (s *Server) ownerBearerIdentity(r *http.Request) (database.OwnerTokenIdenti
 	}
 	identity, valid, err := s.db.ResolveOwnerToken(r.Context(), fields[1][:12], hex.EncodeToString(digest[:]))
 	return identity, valid, err
+}
+
+func (s *Server) requireOwnerScope(next http.Handler, required string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		if s.authFailureLocked(w, r) {
+			return
+		}
+		identity, valid, err := s.ownerBearerIdentity(r)
+		if err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "SERVICE_UNAVAILABLE", "message": "Token service is unavailable"})
+			return
+		}
+		if !valid {
+			s.writeInvalidCredentials(w, r, started, `Bearer error="invalid_token"`)
+			return
+		}
+		if !tokenScopeAllows(identity.Scope, required) {
+			w.Header().Set("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+			writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "FORBIDDEN", "message": "Token scope is insufficient"})
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), ownerTokenIdentityContextKey{}, identity))
+		next.ServeHTTP(w, r)
+	})
+}
+
+func tokenScopeAllows(granted, required string) bool {
+	if granted == "global" {
+		return true
+	}
+	if granted == required {
+		return true
+	}
+	return granted == "read-write" && required == "read"
 }
 
 func (s *Server) hasValidBearerToken(r *http.Request) (bool, error) {

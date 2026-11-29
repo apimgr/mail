@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"io"
 	"math/big"
 	"mime"
@@ -101,6 +102,61 @@ func TestBuildMessageRejectsHeaderInjectionAndEmptyText(t *testing.T) {
 		if _, _, err := BuildMessage(message); err == nil {
 			t.Fatalf("BuildMessage accepted unsafe message: %+v", message)
 		}
+	}
+}
+
+func TestBuildMessageSerializesEncryptedAttachment(t *testing.T) {
+	ciphertext := []byte("enc:v1:encrypted-report")
+	message, _, err := BuildMessage(Message{
+		FromName: "Mail", From: "no-reply@mail.example.test", To: "security@example.test",
+		Subject: "Encrypted report", Text: "Encrypted attachment included.", FQDN: "mail.example.test",
+		Attachments: []Attachment{{Filename: "sec_0123456789abcdef.enc", ContentType: "application/octet-stream", Data: ciphertext}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := mail.ReadMessage(bytes.NewReader(message))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mediaType, params, err := mime.ParseMediaType(parsed.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/mixed" {
+		t.Fatalf("outer Content-Type = %q, err %v", mediaType, err)
+	}
+	parts := multipart.NewReader(parsed.Body, params["boundary"])
+	alternative, err := parts.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	altType, altParams, err := mime.ParseMediaType(alternative.Header.Get("Content-Type"))
+	if err != nil || altType != "multipart/alternative" {
+		t.Fatalf("alternative Content-Type = %q, err %v", altType, err)
+	}
+	if _, err := io.ReadAll(alternative); err != nil {
+		t.Fatal(err)
+	}
+	attachment, err := parts.NextPart()
+	if err != nil {
+		t.Fatal(err)
+	}
+	attachmentType, _, err := mime.ParseMediaType(attachment.Header.Get("Content-Type"))
+	if err != nil || attachmentType != "application/octet-stream" || attachment.Header.Get("Content-Transfer-Encoding") != "base64" {
+		t.Fatalf("attachment headers = %#v, err %v", attachment.Header, err)
+	}
+	_, dispositionParams, err := mime.ParseMediaType(attachment.Header.Get("Content-Disposition"))
+	if err != nil || dispositionParams["filename"] != "sec_0123456789abcdef.enc" {
+		t.Fatalf("attachment disposition = %q, err %v", attachment.Header.Get("Content-Disposition"), err)
+	}
+	encoded, err := io.ReadAll(attachment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(string(encoded))
+	if err != nil || !bytes.Equal(decoded, ciphertext) {
+		t.Fatalf("attachment bytes = %q, err %v", decoded, err)
+	}
+	if altParams["boundary"] == params["boundary"] {
+		t.Fatal("nested MIME boundaries must be distinct")
 	}
 }
 

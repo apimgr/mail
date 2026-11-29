@@ -13,7 +13,11 @@ import (
 func TestRegisteredPageHTMLConformance(t *testing.T) {
 	var paths []string
 	routes := make(map[string]bool, len(pageRegistry)+3)
+	server := New(&config.Config{}, nil)
 	for _, route := range pageRegistry {
+		if !route.enabled(server) {
+			continue
+		}
 		routes[route.Path] = true
 		if route.Rendered {
 			paths = append(paths, route.Path)
@@ -22,7 +26,7 @@ func TestRegisteredPageHTMLConformance(t *testing.T) {
 	routes["/server/consent"] = true
 	routes["/server/ccpa"] = true
 	routes["/api/v1/server/preferences/sync/import"] = true
-	handler := New(&config.Config{}, nil).router
+	handler := server.router
 	paths = append(paths, "/missing-page")
 	for _, target := range paths {
 		t.Run(target, func(t *testing.T) {
@@ -47,8 +51,8 @@ func TestRegisteredPageHTMLConformance(t *testing.T) {
 			var breadcrumbCount int
 			var breadcrumbHref string
 			var executableInlineScript bool
-			var walk func(*html.Node, bool, bool, bool)
-			walk = func(node *html.Node, inForm, inTableWrapper, inLabel bool) {
+			var walk func(*html.Node, bool, bool, bool, bool)
+			walk = func(node *html.Node, inForm, inTableWrapper, inLabel, inSectionCard bool) {
 				if node.Type == html.ElementNode {
 					attrs := node.Attr
 					values := make(map[string]string, len(attrs))
@@ -89,8 +93,15 @@ func TestRegisteredPageHTMLConformance(t *testing.T) {
 							titledH1++
 						}
 					case "h2":
+						if !inSectionCard {
+							t.Error("h2 heading is outside a section card")
+						}
 						if values["id"] != "" {
 							headingIDs[values["id"]] = true
+						}
+					case "h3":
+						if !inSectionCard {
+							t.Error("h3 heading is outside a section card")
 						}
 					case "header":
 						if hasClass(values["class"], "page-header") {
@@ -141,6 +152,7 @@ func TestRegisteredPageHTMLConformance(t *testing.T) {
 					}
 					if hasClass(values["class"], "section-card") {
 						sectionLabels = append(sectionLabels, values["aria-labelledby"])
+						inSectionCard = true
 					}
 					inTableWrapper = inTableWrapper || hasClass(values["class"], "table-wrapper")
 					if node.Data == "img" && !hasAttribute(node, "alt") {
@@ -151,10 +163,15 @@ func TestRegisteredPageHTMLConformance(t *testing.T) {
 					}
 				}
 				for child := node.FirstChild; child != nil; child = child.NextSibling {
-					walk(child, inForm, inTableWrapper, inLabel || node.Type == html.ElementNode && node.Data == "label")
+					walk(child, inForm, inTableWrapper, inLabel || node.Type == html.ElementNode && node.Data == "label", inSectionCard)
 				}
 			}
-			walk(root, false, false, false)
+			walk(root, false, false, false, false)
+			for id, count := range ids {
+				if count > 1 && !strings.HasPrefix(id, "__") {
+					t.Errorf("page repeats id %q %d times", id, count)
+				}
+			}
 			if ids["__main"] != 1 || ids["__h1"] != 1 || titledH1 != 1 || pageHeaders != 1 {
 				t.Errorf("page has %d main elements, %d h1 elements, %d page-title h1 elements, and %d page headers", ids["__main"], ids["__h1"], titledH1, pageHeaders)
 			}
@@ -167,6 +184,35 @@ func TestRegisteredPageHTMLConformance(t *testing.T) {
 				body := response.Body.String()
 				if !strings.Contains(body, "Source repository") || !strings.Contains(body, applicationVersion()) || !strings.Contains(body, "self-hosted") {
 					t.Error("About page must describe the IDEA-defined product and show version and source link")
+				}
+			}
+			if target == "/server/preferences" {
+				body := response.Body.String()
+				if strings.Count(body, `action="/server/preferences"`) != 1 || strings.Contains(body, `theme-icon`) {
+					t.Error("Preferences must omit the header theme form and render one preferences form")
+				}
+				formStart := strings.Index(body, `<form method="post" action="/server/preferences">`)
+				formEnd := -1
+				if formStart >= 0 {
+					if end := strings.Index(body[formStart:], `</form>`); end >= 0 {
+						formEnd = formStart + end
+					}
+				}
+				morePreferences := strings.Index(body, `id="more-preferences"`)
+				if formStart < 0 || formEnd < formStart || morePreferences < formEnd || strings.Count(body, `class="btn-primary"`) != 1 {
+					t.Error("Preferences must have one primary Save and place More preferences outside the form")
+				}
+				save := strings.Index(body, `class="btn-primary" type="submit"`)
+				cancel := strings.Index(body, `class="btn-secondary" href=`)
+				reset := strings.Index(body, `class="btn-danger preferences-reset" type="button"`)
+				if save < 0 || cancel < save || reset < cancel {
+					t.Error("Preferences actions must be ordered Save, Cancel, Reset with the required styles")
+				}
+				if !strings.Contains(body, `name="consent_form" value="1"`) || !strings.Contains(body, `name="redirect"`) {
+					t.Error("Preferences form is missing its consent marker or redirect target")
+				}
+				if !strings.Contains(body, `id="preferences-appearance"`) || !strings.Contains(body, `id="language"`) {
+					t.Error("Preferences form is missing its Appearance or Language section heading")
 				}
 			}
 			if len(firstAnchors) < 2 || !strings.Contains(firstAnchors[0], "skip-link") || !strings.Contains(firstAnchors[1], "skip-link") {
@@ -206,7 +252,8 @@ func TestRegisteredPageHTMLConformance(t *testing.T) {
 }
 
 func TestSubPageRegistryDrivesHubPagesAndSitemap(t *testing.T) {
-	handler := New(&config.Config{}, nil).router
+	server := New(&config.Config{}, nil)
+	handler := server.router
 	serverAlias := httptest.NewRecorder()
 	handler.ServeHTTP(serverAlias, httptest.NewRequest(http.MethodGet, "/server", nil))
 	if serverAlias.Code != http.StatusMovedPermanently || serverAlias.Header().Get("Location") != "/server/about" {
@@ -215,7 +262,7 @@ func TestSubPageRegistryDrivesHubPagesAndSitemap(t *testing.T) {
 	sitemap := httptest.NewRecorder()
 	handler.ServeHTTP(sitemap, httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil))
 	for _, entry := range pageRegistry {
-		if entry.Hub == "" {
+		if entry.Hub == "" || !entry.enabled(server) {
 			continue
 		}
 		if entry.HandlerKey == "" || entry.TitleKey == "" || entry.DescriptionKey == "" {
@@ -262,6 +309,90 @@ func TestSubPageRegistryDrivesHubPagesAndSitemap(t *testing.T) {
 				t.Errorf("help API does not expose registered page %q exactly once", entry.Path)
 			}
 		}
+	}
+}
+
+func TestDisabledPageIsNotRegisteredOrPublished(t *testing.T) {
+	disabled := false
+	cfg := &config.Config{}
+	cfg.Server.Pages.Contact.Enabled = &disabled
+	server := New(cfg, nil)
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/server/contact", nil)
+	request.Header.Set("Accept", "text/html")
+	server.router.ServeHTTP(response, request)
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("disabled contact page status = %d, want 404", response.Code)
+	}
+	sitemap := httptest.NewRecorder()
+	server.router.ServeHTTP(sitemap, httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil))
+	if strings.Contains(sitemap.Body.String(), "/server/contact") {
+		t.Fatal("disabled contact page appears in sitemap")
+	}
+}
+
+func TestContactChooserHasOnlyTheRequiredInformationSections(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.Contact.Admin.Email = "private-admin@example.test"
+	cfg.Server.Contact.General.Email = "general@example.test"
+	cfg.Server.Contact.Abuse.Email = "abuse@example.test"
+	server := New(cfg, nil)
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/server/contact", nil)
+	request.Header.Set("Accept", "text/html")
+	server.router.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("contact chooser status = %d", response.Code)
+	}
+	root, err := html.Parse(strings.NewReader(response.Body.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var main *html.Node
+	var findMain func(*html.Node)
+	findMain = func(node *html.Node) {
+		if node.Type == html.ElementNode && node.Data == "main" {
+			main = node
+			return
+		}
+		for child := node.FirstChild; child != nil && main == nil; child = child.NextSibling {
+			findMain(child)
+		}
+	}
+	findMain(root)
+	if main == nil {
+		t.Fatal("contact chooser has no main element")
+	}
+	sections := make(map[string]bool)
+	inputs := 0
+	var walk func(*html.Node)
+	walk = func(node *html.Node) {
+		if node.Type == html.ElementNode {
+			if node.Data == "section" {
+				sections[attributeValue(node, "aria-labelledby")] = true
+			}
+			if node.Data == "input" || node.Data == "textarea" || node.Data == "select" {
+				inputs++
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	walk(main)
+	for _, section := range []string{"contact-chooser", "contact-security", "contact-abuse"} {
+		if !sections[section] {
+			t.Errorf("contact chooser is missing %q section", section)
+		}
+	}
+	if len(sections) != 3 {
+		t.Errorf("contact chooser sections = %v, want chooser plus two information sections", sections)
+	}
+	if inputs != 0 {
+		t.Errorf("contact chooser has %d form controls in main", inputs)
+	}
+	if !strings.Contains(response.Body.String(), `href="mailto:abuse@example.test"`) || strings.Contains(response.Body.String(), "private-admin@example.test") {
+		t.Fatal("contact chooser does not publish only the configured abuse address")
 	}
 }
 

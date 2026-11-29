@@ -38,6 +38,7 @@ type tokenPageView struct {
 type tokenPageToken struct {
 	ID       string
 	Name     string
+	Scope    string
 	Masked   string
 	Raw      string
 	Status   string
@@ -72,7 +73,7 @@ func (s *Server) setOwnerCookie(w http.ResponseWriter, r *http.Request, token st
 	if clear {
 		maxAge = -1
 	}
-	http.SetCookie(w, &http.Cookie{Name: ownerTokenCookieName, Value: token, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
+	http.SetCookie(w, &http.Cookie{Name: ownerTokenCookieName, Value: token, Path: "/", HttpOnly: true, Secure: !s.isI2PRequest(r), SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
 }
 
 func (s *Server) setTokenViewCookie(w http.ResponseWriter, r *http.Request, card string) {
@@ -80,7 +81,7 @@ func (s *Server) setTokenViewCookie(w http.ResponseWriter, r *http.Request, card
 	if !ok {
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: value, Path: tokenPagePath, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: 60})
+	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: value, Path: tokenPagePath, HttpOnly: true, Secure: !s.isI2PRequest(r), SameSite: http.SameSiteStrictMode, MaxAge: 60})
 }
 
 func (s *Server) signTokenViewCookie(ctx context.Context, card string) (string, bool) {
@@ -121,7 +122,7 @@ func (s *Server) verifyTokenViewCookie(ctx context.Context, value string) (strin
 }
 
 func (s *Server) clearTokenViewCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: "", Path: tokenPagePath, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: tokenViewCookieName, Value: "", Path: tokenPagePath, HttpOnly: true, Secure: !s.isI2PRequest(r), SameSite: http.SameSiteStrictMode, MaxAge: -1})
 }
 
 func (s *Server) ownerCookieIdentity(r *http.Request) (database.OwnerTokenIdentity, string, bool, error) {
@@ -165,7 +166,7 @@ func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 		page.ErrorKey = "tokens.error.unavailable"
 	} else {
 		for _, record := range records {
-			item := tokenPageToken{ID: record.ID, Name: record.Name.String, Masked: "own_" + strings.Repeat("•", 24) + record.TokenLast4, Status: linkedTokenStatus(record, time.Now()), Created: time.Unix(record.CreatedAt, 0).UTC().Format("2006-01-02 15:04:05 UTC")}
+			item := tokenPageToken{ID: record.ID, Name: record.Name.String, Scope: record.Scope, Masked: "own_" + strings.Repeat("•", 24) + record.TokenLast4, Status: linkedTokenStatus(record, time.Now()), Created: time.Unix(record.CreatedAt, 0).UTC().Format("2006-01-02 15:04:05 UTC")}
 			if record.LastUsedAt.Valid {
 				item.LastUsed = time.Unix(record.LastUsedAt.Int64, 0).UTC().Format("2006-01-02 15:04:05 UTC")
 			}
@@ -500,6 +501,14 @@ func (s *Server) handleWebCreateLinkedToken(w http.ResponseWriter, r *http.Reque
 		http.Redirect(w, r, tokenPagePath+"?error=validation", http.StatusSeeOther)
 		return
 	}
+	scope := strings.TrimSpace(r.PostForm.Get("scope"))
+	if scope == "" {
+		scope = "read-write"
+	}
+	if scope != "read" && scope != "read-write" {
+		http.Redirect(w, r, tokenPagePath+"?error=validation", http.StatusSeeOther)
+		return
+	}
 	var expires, expiresOn *string
 	if value := r.PostForm.Get("expires"); value != "" && value != "custom" {
 		expires = &value
@@ -530,7 +539,7 @@ func (s *Server) handleWebCreateLinkedToken(w http.ResponseWriter, r *http.Reque
 	if max < 1 {
 		max = 25
 	}
-	record, err := s.db.CreateLinkedToken(r.Context(), identity.OwnerID, name, hashOwnerToken(token), token[:12], token[len(token)-4:], encrypted, expiry, max)
+	record, err := s.db.CreateLinkedToken(r.Context(), identity.OwnerID, name, scope, hashOwnerToken(token), token[:12], token[len(token)-4:], encrypted, expiry, max)
 	if errors.Is(err, database.ErrLinkedTokenConflict) {
 		http.Redirect(w, r, tokenPagePath+"?error=conflict", http.StatusSeeOther)
 		return

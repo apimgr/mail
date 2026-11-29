@@ -89,6 +89,7 @@ func newRootCommand(stdout, stderr io.Writer) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		recordCompletedCLIUpdate(state)
 		if !validAPIVersion(cfg.Server.APIVersion) {
 			return cliCommandError{code: 78, err: fmt.Errorf("invalid API version %q in cli.yml", cfg.Server.APIVersion)}
 		}
@@ -195,9 +196,15 @@ func newRootCommand(stdout, stderr io.Writer) *cobra.Command {
 		if state.server == "" && (len(args) == 0) && !isTerminal(os.Stdin) {
 			return errors.New("CLI setup requires an interactive terminal or a configured server")
 		}
+		if cmd.Name() != "update" {
+			if err := checkCLIUpdate(cmd.Context(), state); err != nil {
+				return err
+			}
+		}
 		return nil
 	}
 	addAPICommands(root, state)
+	addCLIUpdateCommand(root, state)
 	return root
 }
 

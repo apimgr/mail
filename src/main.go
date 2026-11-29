@@ -27,6 +27,7 @@ import (
 	"github.com/apimgr/mail/src/common/api"
 	"github.com/apimgr/mail/src/common/display"
 	"github.com/apimgr/mail/src/common/i18n"
+	commonsecurity "github.com/apimgr/mail/src/common/security"
 	shellintegration "github.com/apimgr/mail/src/common/shell"
 	"github.com/apimgr/mail/src/config"
 	"github.com/apimgr/mail/src/database"
@@ -36,9 +37,11 @@ import (
 	"github.com/apimgr/mail/src/pidfile"
 	"github.com/apimgr/mail/src/scheduler"
 	"github.com/apimgr/mail/src/server"
+	serverbanner "github.com/apimgr/mail/src/server/banner"
 	"github.com/apimgr/mail/src/service"
 	"github.com/apimgr/mail/src/update"
 	"github.com/mattn/go-isatty"
+	"golang.org/x/net/publicsuffix"
 )
 
 // Build info - BuildEpoch is set via -ldflags at build time; BuildDate is
@@ -94,6 +97,7 @@ type serverOptions struct {
 	address, mode, baseURL, color, language                  string
 	port                                                     int
 	portSet                                                  bool
+	i2pSet                                                   bool
 	status, daemon, debug, i2p                               bool
 	shell, service, maintenance, update                      string
 	commandArgs                                              []string
@@ -241,6 +245,9 @@ func parseServerArgs(args []string, output io.Writer) (serverOptions, error) {
 		if parsed.Name == "port" {
 			o.portSet = true
 		}
+		if parsed.Name == "i2p" {
+			o.i2pSet = true
+		}
 	})
 	if len(o.commandArgs) > 0 && o.shell == "" && o.service == "" && o.maintenance == "" && o.update == "" {
 		return o, fmt.Errorf("unexpected argument %q", o.commandArgs[0])
@@ -290,7 +297,7 @@ func printHelp() {
 	fmt.Printf("      --port PORT                   Listen port (default: random 64xxx)\n")
 	fmt.Printf("      --daemon                      Run as daemon (detach from terminal)\n")
 	fmt.Printf("      --debug                       Enable debug mode\n")
-	fmt.Printf("      --i2p                         Enable the I2P eepsite\n")
+	fmt.Printf("      --i2p[=BOOL]                  Enable or disable the I2P eepsite\n")
 	fmt.Printf("      --color {auto|yes|no}         Color output (default: auto)\n")
 	fmt.Printf("      --lang CODE                   Language for output (default: auto)\n\n")
 	fmt.Printf("Service Management:\n")
@@ -317,18 +324,58 @@ func printVersion() {
 // Per AI.md PART 8: Exit 0 if healthy, 1 if unhealthy
 func checkStatus() {
 	port, err := statusPort()
+	var health statusHealth
 	if err == nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		host := statusAddress()
 		pathPrefix := strings.TrimRight(cliOptions.baseURL, "/")
-		err = checkHealthEndpoint(ctx, "http://"+net.JoinHostPort(host, strconv.Itoa(port))+pathPrefix+api.APIBasePath()+"/server/healthz")
+		health, err = queryStatusHealth(ctx, "http://"+net.JoinHostPort(host, strconv.Itoa(port))+pathPrefix+api.APIBasePath()+"/server/healthz")
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: unhealthy: %v\n", binaryName, err)
 		os.Exit(1)
 	}
-	fmt.Printf("%s is healthy\n", binaryName)
+	dataDir := statusDataDir()
+	health.TorLocalAddress = readStatusOverlayAddress(filepath.Join(dataDir, "tor", "site", "hostname"), ".onion")
+	health.I2PLocalAddress = readStatusOverlayAddress(filepath.Join(dataDir, "i2p", "site", "hostname"), ".b32.i2p")
+	printServerStatus(os.Stdout, port, health)
+	if health.Status != "healthy" {
+		fmt.Fprintf(os.Stderr, "%s: unhealthy: server reports %q status\n", binaryName, health.Status)
+		os.Exit(1)
+	}
+}
+
+func statusDataDir() string {
+	dataDir := paths.GetDefaultPaths().Data
+	if cliOptions.dataDir != "" {
+		dataDir = filepath.Clean(cliOptions.dataDir)
+	}
+	return dataDir
+}
+
+func readStatusOverlayAddress(path, suffix string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	address := strings.TrimSpace(string(data))
+	if address == "" || strings.ContainsAny(address, " \t\r\n") || !strings.HasSuffix(address, suffix) {
+		return ""
+	}
+	label := strings.TrimSuffix(address, suffix)
+	if suffix == ".onion" && len(label) != 16 && len(label) != 56 {
+		return ""
+	}
+	if suffix == ".b32.i2p" && len(label) != 52 {
+		return ""
+	}
+	for _, char := range label {
+		if (char < 'a' || char > 'z') && (char < '2' || char > '7') {
+			return ""
+		}
+	}
+	return address
 }
 
 func statusPort() (int, error) {
@@ -384,26 +431,93 @@ func statusAddress() string {
 }
 
 func checkHealthEndpoint(ctx context.Context, endpoint string) error {
+	_, err := queryStatusHealth(ctx, endpoint)
+	return err
+}
+
+type statusHealth struct {
+	Status          string `json:"status"`
+	Mode            string `json:"mode"`
+	Uptime          string `json:"uptime"`
+	TorLocalAddress string `json:"-"`
+	I2PLocalAddress string `json:"-"`
+	Features        struct {
+		Tor struct {
+			Enabled  bool   `json:"enabled"`
+			Running  bool   `json:"running"`
+			Status   string `json:"status"`
+			Hostname string `json:"hostname"`
+		} `json:"tor"`
+		I2P struct {
+			State    string `json:"state"`
+			Hostname string `json:"hostname"`
+			Provider string `json:"provider"`
+		} `json:"i2p"`
+	} `json:"features"`
+}
+
+func queryStatusHealth(ctx context.Context, endpoint string) (statusHealth, error) {
+	var body statusHealth
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return fmt.Errorf("create health request: %w", err)
+		return body, fmt.Errorf("create health request: %w", err)
 	}
 	request.Header.Set("Accept", "application/json")
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
-		return fmt.Errorf("server did not respond: %w", err)
+		return body, fmt.Errorf("server did not respond: %w", err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	var body struct {
-		Status string `json:"status"`
-	}
 	if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
-		return fmt.Errorf("invalid health response: %w", err)
+		return body, fmt.Errorf("invalid health response: %w", err)
 	}
-	if response.StatusCode != http.StatusOK || body.Status != "healthy" {
-		return fmt.Errorf("server returned %s status %q", response.Status, body.Status)
+	if response.StatusCode >= http.StatusInternalServerError || body.Status == "" {
+		return body, fmt.Errorf("server returned %s status %q", response.Status, body.Status)
 	}
-	return nil
+	return body, nil
+}
+
+func printServerStatus(output io.Writer, port int, health statusHealth) {
+	_, _ = fmt.Fprintln(output, "Server Status: Running")
+	_, _ = fmt.Fprintf(output, "  Port: %d\n  Mode: %s\n", port, health.Mode)
+	if health.Uptime != "" {
+		_, _ = fmt.Fprintf(output, "  Uptime: %s\n", health.Uptime)
+	}
+	if health.Features.Tor.Enabled {
+		if health.Features.Tor.Running {
+			_, _ = fmt.Fprintln(output, "\nTor Hidden Service: Connected")
+			address := health.TorLocalAddress
+			if address == "" {
+				address = health.Features.Tor.Hostname
+			}
+			if address != "" {
+				_, _ = fmt.Fprintf(output, "  Address: %s\n", address)
+			}
+		} else {
+			_, _ = fmt.Fprintf(output, "\nTor Hidden Service: %s\n", health.Features.Tor.Status)
+		}
+	}
+	state := health.Features.I2P.State
+	if state == "" {
+		state = "disabled"
+	}
+	if state == "running" {
+		provider := health.Features.I2P.Provider
+		if provider != "" && provider != "none" {
+			_, _ = fmt.Fprintf(output, "\nI2P Eepsite: running (%s)\n", provider)
+		} else {
+			_, _ = fmt.Fprintln(output, "\nI2P Eepsite: running")
+		}
+		address := health.I2PLocalAddress
+		if address == "" {
+			address = health.Features.I2P.Hostname
+		}
+		if address != "" {
+			_, _ = fmt.Fprintf(output, "  Address: %s\n", address)
+		}
+	} else {
+		_, _ = fmt.Fprintf(output, "\nI2P Eepsite: %s\n", state)
+	}
 }
 
 // handleShell manages shell integration commands
@@ -638,6 +752,11 @@ func handleMaintenance() {
 		if code != 0 {
 			os.Exit(code)
 		}
+	case "tor":
+		code := handleTorMaintenance(os.Args[3:])
+		if code != 0 {
+			os.Exit(code)
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "%s: maintenance operation %q is not implemented\n", binaryName, subcmd)
 		os.Exit(1)
@@ -864,8 +983,57 @@ func handleSecurityReportUpdate(args []string) int {
 		newStatus = update.Status
 	}
 	logger.Security(fmt.Sprintf("security.report_updated tracking_id=%s old_status=%s new_status=%s", args[0], oldStatus, newStatus), "local")
+	if oldStatus != newStatus {
+		sendSecurityReportStatusNotice(db, cfg, appPaths, args[0], newStatus)
+	}
 	fmt.Printf("Updated security report %s (status: %s)\n", args[0], newStatus)
 	return 0
+}
+
+func sendSecurityReportStatusNotice(db *database.DB, cfg *config.Config, appPaths *paths.Paths, trackingID, status string) {
+	contactCiphertext, err := db.GetEncryptedSecurityReportContact(context.Background(), trackingID)
+	if err != nil || len(contactCiphertext) == 0 || strings.TrimSpace(cfg.Server.Security.EncryptionKey) == "" {
+		return
+	}
+	contactJSON, err := server.DecryptSensitiveData(string(contactCiphertext), cfg.Server.Security.EncryptionKey)
+	if err != nil {
+		logger.Warn("security report status notice skipped: researcher contact could not be decrypted")
+		return
+	}
+	var contact struct {
+		Email         string `json:"email"`
+		ResearcherGPG string `json:"researcher_gpg"`
+	}
+	if err := json.Unmarshal(contactJSON, &contact); err != nil || strings.TrimSpace(contact.Email) == "" {
+		logger.Warn("security report status notice skipped: researcher contact is invalid")
+		return
+	}
+	notice, err := securityReportStatusNotice(trackingID, status, contact.ResearcherGPG)
+	if err != nil {
+		logger.Warn("security report status notice skipped: researcher PGP key is invalid")
+		return
+	}
+	mailer := initializeMailer(cfg, appPaths)
+	if mailer == nil || !mailer.Status().Enabled {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := mailer.Send(ctx, "security_report_status", contact.Email, map[string]string{"notice": notice}); err != nil {
+		logger.Warn("security report status notice could not be delivered")
+	}
+}
+
+func securityReportStatusNotice(trackingID, status, researcherPublicKey string) (string, error) {
+	notice := fmt.Sprintf("Security report %s status: %s", trackingID, status)
+	if strings.TrimSpace(researcherPublicKey) == "" {
+		return notice, nil
+	}
+	encrypted, err := commonsecurity.EncryptPGPMessage([]byte(researcherPublicKey), []byte(notice))
+	if err != nil {
+		return "", err
+	}
+	return string(encrypted), nil
 }
 
 func validSecurityTrackingID(value string) bool {
@@ -1082,6 +1250,7 @@ func emailPreviewValues(cfg *config.Config) map[string]string {
 		"reason": "maintenance", "path": "/var", "used_percent": "85", "free": "1 GiB", "threshold_percent": "85",
 		"since": time.Now().UTC().Format(time.RFC3339), "current_version": Version, "new_version": Version,
 		"channel": "stable", "previous_version": Version,
+		"notice": "Sample security notification.", "encryption_warning": "AES-256-GCM encrypted report attachment.",
 	}
 }
 
@@ -1146,6 +1315,7 @@ func printMaintenanceHelp() {
 	fmt.Printf("  security list|show|update|export Manage reports without exposing plaintext bodies\n")
 	fmt.Printf("  pgp generate      Generate the project security keypair\n")
 	fmt.Printf("  pgp export public [FILE] Export the public security key\n")
+	fmt.Printf("  tor status|validate|restart|regenerate|vanity|import-keys Manage Tor hidden service\n")
 	fmt.Printf("  --help            Show this help\n")
 }
 
@@ -1474,6 +1644,12 @@ func startServer() int {
 	if cliOptions.address != "" {
 		cfg.Server.Address = cliOptions.address
 	}
+	if cliOptions.baseURL != "" {
+		cfg.Server.BaseURL = config.NormalizeBaseURL(cliOptions.baseURL)
+	}
+	if cliOptions.i2pSet {
+		cfg.Server.I2P.Enabled = cliOptions.i2p
+	}
 	if cliOptions.port > 0 {
 		cfg.Server.Port = cliOptions.port
 	}
@@ -1570,12 +1746,36 @@ func startServer() int {
 		fmt.Fprintf(os.Stderr, "[ERROR] Could not configure update check task: %v\n", err)
 		os.Exit(1)
 	}
+	if cfg.Server.Notifications.DiskLow.Enabled {
+		repeat, err := time.ParseDuration(cfg.Server.Notifications.DiskLow.Repeat)
+		if err != nil {
+			logger.Errorf("Could not parse disk-low notification repeat interval: %v", err)
+			fmt.Fprintf(os.Stderr, "[ERROR] Could not parse disk-low notification repeat interval: %v\n", err)
+			os.Exit(1)
+		}
+		adminEmail := strings.TrimSpace(cfg.Server.Contact.Admin.Email)
+		var notify scheduler.DiskLowNotifier
+		if adminEmail != "" && mailer != nil && mailer.Status().Enabled {
+			notify = func(ctx context.Context, alert scheduler.DiskLowAlert) error {
+				return mailer.Send(ctx, "disk_low", adminEmail, map[string]string{
+					"path": alert.Path, "used_percent": fmt.Sprintf("%.1f", alert.UsedPercent),
+					"free": formatFreeBytes(alert.FreeBytes), "threshold_percent": fmt.Sprintf("%.0f", alert.ThresholdPercent),
+				})
+			}
+		}
+		if err := sched.SetDiskCheck([]string{appPaths.Data, appPaths.Log, appPaths.Backup}, float64(cfg.Server.Notifications.DiskLow.ThresholdPercent), repeat, notify); err != nil {
+			logger.Errorf("Could not configure disk-space monitoring: %v", err)
+			fmt.Fprintf(os.Stderr, "[ERROR] Could not configure disk-space monitoring: %v\n", err)
+			os.Exit(1)
+		}
+	} else if err := sched.DisableDiskCheck(); err != nil {
+		logger.Errorf("Could not disable disk-space monitoring: %v", err)
+		fmt.Fprintf(os.Stderr, "[ERROR] Could not disable disk-space monitoring: %v\n", err)
+		os.Exit(1)
+	}
 	sched.Start()
 	defer sched.Stop()
 	logger.Info("Scheduler initialized successfully")
-
-	// Step 17: Start Tor (if available)
-	// TODO: Initialize Tor per AI.md PART 32
 
 	// Step 18: Start HTTP server
 	logger.Info("Starting HTTP server...")
@@ -1601,15 +1801,30 @@ func startServer() int {
 		sendLifecycleEmail(mailer, cfg, "startup", map[string]string{"hostname": smtpFacts().FQDN, "version": Version, "mode": cfg.Server.Mode})
 	}
 
-	// Display startup banner per AI.md PART 17
-	displayStartupBanner(cfg)
+	// Display startup banner per AI.md PART 17.
+	torAddressCtx, cancelTorAddress := context.WithTimeout(context.Background(), 5*time.Second)
+	torAddressResult, i2pAddressResult := make(chan string, 1), make(chan string, 1)
+	go func() { torAddressResult <- srv.WaitTorAddress(torAddressCtx) }()
+	go func() { i2pAddressResult <- srv.WaitI2PAddress(torAddressCtx) }()
+	var torAddress, i2pAddress string
+	for pending := 2; pending > 0; {
+		select {
+		case torAddress = <-torAddressResult:
+			pending--
+			torAddressResult = nil
+		case i2pAddress = <-i2pAddressResult:
+			pending--
+			i2pAddressResult = nil
+		case <-torAddressCtx.Done():
+			pending = 0
+		}
+	}
+	cancelTorAddress()
+	displayStartupBanner(cfg, torAddress, i2pAddress)
 
 	// Step 21: Enter main loop
 	srv.WaitForShutdown()
-	shutdownReason := "signal"
-	if updateRestarting.Load() {
-		shutdownReason = "update"
-	}
+	shutdownReason := shutdownNotificationReason(updateRestarting.Load())
 	if cfg.Server.Notifications.Email.Events.Shutdown {
 		sendLifecycleEmail(mailer, cfg, "shutdown", map[string]string{"hostname": smtpFacts().FQDN, "version": Version, "mode": cfg.Server.Mode, "reason": shutdownReason})
 	}
@@ -1736,6 +1951,20 @@ func newScheduledUpdateCheck(cfg *config.Config, mailer *email.Mailer, db *datab
 	}
 }
 
+func formatFreeBytes(bytes uint64) string {
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB"}
+	value := float64(bytes)
+	unit := 0
+	for value >= 1024 && unit < len(units)-1 {
+		value /= 1024
+		unit++
+	}
+	if unit == 0 {
+		return fmt.Sprintf("%d %s", bytes, units[unit])
+	}
+	return fmt.Sprintf("%.1f %s", value, units[unit])
+}
+
 func sendLifecycleEmail(mailer *email.Mailer, cfg *config.Config, template string, values map[string]string) {
 	if mailer == nil || cfg.Server.Contact.Admin.Email == "" || !mailer.Status().Enabled {
 		return
@@ -1749,6 +1978,13 @@ func sendLifecycleEmail(mailer *email.Mailer, cfg *config.Config, template strin
 	if err := mailer.Send(ctx, template, cfg.Server.Contact.Admin.Email, values); err != nil {
 		logger.Warnf("could not send %s notification: %v", template, err)
 	}
+}
+
+func shutdownNotificationReason(updateRestart bool) string {
+	if updateRestart {
+		return "update restart"
+	}
+	return "signal"
 }
 
 func smtpFacts() email.SMTPFacts {
@@ -1854,25 +2090,155 @@ func globalIPv4() string {
 	return ""
 }
 
-// displayStartupBanner displays the startup information per AI.md PART 17
-func displayStartupBanner(cfg *config.Config) {
-	if display.IsDumbTerminal(os.Getenv("TERM")) {
-		fmt.Printf("%s %s\nListening on http://%s:%d\nServer started successfully\n", binaryName, Version, cfg.Server.Address, cfg.Server.Port)
-		return
+func globalIPv6() string {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return ""
 	}
-	emoji := display.EmojiEnabled(stdoutIsTerminal(), os.Getenv("TERM"), os.Getenv("NO_COLOR"))
-	appMark, packageMark, networkMark, successMark := "", "", "", ""
-	if emoji {
-		appMark, packageMark, networkMark, successMark = "🚀 ", " 📦", "📡 ", "✅ "
+	for _, iface := range interfaces {
+		addresses, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, address := range addresses {
+			var ip net.IP
+			switch value := address.(type) {
+			case *net.IPNet:
+				ip = value.IP
+			case *net.IPAddr:
+				ip = value.IP
+			}
+			parsed, err := netip.ParseAddr(ip.String())
+			if err == nil && isPublicGlobalIPv6(parsed) {
+				return parsed.String()
+			}
+		}
 	}
-	fmt.Println()
-	fmt.Println("╭───────────────────────────────────────────────────────────╮")
-	fmt.Printf("│  %sMAIL ·%s %s%-39s│\n", appMark, packageMark, Version, "")
-	fmt.Println("├───────────────────────────────────────────────────────────┤")
-	fmt.Printf("│  %sListening on http://%s:%d%-23s│\n", networkMark, cfg.Server.Address, cfg.Server.Port, "")
-	fmt.Printf("│  %sServer started successfully                           │\n", successMark)
-	fmt.Println("╰───────────────────────────────────────────────────────────╯")
-	fmt.Println()
+	return ""
+}
+
+func isPublicGlobalIPv6(address netip.Addr) bool {
+	documentation := netip.MustParsePrefix("2001:db8::/32")
+	return address.Is6() && !address.Is4In6() && address.IsGlobalUnicast() && !address.IsPrivate() &&
+		!address.IsLoopback() && !address.IsLinkLocalUnicast() && !address.IsUnspecified() &&
+		!address.IsMulticast() && address.Zone() == "" && !documentation.Contains(address)
+}
+
+// displayStartupBanner resolves startup placeholders before delegating rendering.
+func displayStartupBanner(cfg *config.Config, torAddress, i2pAddress string) {
+	fqdn := startupFQDN(cfg)
+	if fqdn == "" {
+		logger.Warn("public hostname unresolved; absolute URLs are omitted")
+	}
+	fqdn = formatBannerHostname(fqdn)
+	proto := "http"
+	if cfg.Server.SSL.Enabled {
+		proto = "https"
+	}
+	urls := []string{}
+	if fqdn != "" {
+		listenURL := proto + "://" + fqdn
+		if (proto == "http" && cfg.Server.Port != 80) || (proto == "https" && cfg.Server.Port != 443) {
+			listenURL += ":" + strconv.Itoa(cfg.Server.Port)
+		}
+		listenURL += strings.TrimRight(cfg.Server.BaseURL, "/")
+		urls = append(urls, listenURL)
+	}
+	var forceColor *bool
+	switch cliOptions.color {
+	case "yes":
+		force := true
+		forceColor = &force
+	case "no":
+		force := false
+		forceColor = &force
+	}
+	lang := cfg.Server.I18n.DefaultLanguage
+	if cliOptions.language != "" {
+		lang = cliOptions.language
+	}
+	smtpAddress := ""
+	if host := strings.TrimSpace(cfg.Server.Notifications.Email.SMTP.Host); host != "" {
+		port := cfg.Server.Notifications.Email.SMTP.Port
+		if port > 0 {
+			smtpAddress = net.JoinHostPort(host, strconv.Itoa(port))
+		} else {
+			smtpAddress = host
+		}
+	}
+	startupTime := time.Now()
+	if zone := strings.TrimSpace(os.Getenv("TZ")); zone != "" {
+		if location, err := time.LoadLocation(zone); err == nil {
+			startupTime = startupTime.In(location)
+		}
+	} else if location, err := time.LoadLocation("America/New_York"); err == nil {
+		startupTime = startupTime.In(location)
+	}
+	serverbanner.PrintServerStartupBanner(serverbanner.ServerBannerInfo{
+		AppName: "MAIL", Version: Version, AppMode: cfg.Server.Mode,
+		StartupDatetime: startupTime.Format("January 02, 2006 at 15:04:05 MST"), URLs: urls,
+		OnionAddress: torAddress, I2PAddress: i2pAddress, SMTPAddress: smtpAddress,
+		ForceColor: forceColor, Lang: lang,
+	})
+}
+
+func formatBannerHostname(fqdn string) string {
+	if parsed, err := netip.ParseAddr(fqdn); err == nil && parsed.Is6() {
+		return "[" + parsed.String() + "]"
+	}
+	return fqdn
+}
+
+func startupFQDN(cfg *config.Config) string {
+	development := cfg != nil && (cfg.Server.Mode == "development" || cfg.Server.Mode == "debug")
+	for _, candidate := range strings.Split(os.Getenv("DOMAIN"), ",") {
+		candidate = strings.TrimSpace(candidate)
+		if validStartupHostname(candidate, development) {
+			return candidate
+		}
+	}
+	for _, candidate := range []string{func() string { value, _ := os.Hostname(); return strings.TrimSpace(value) }(), strings.TrimSpace(os.Getenv("HOSTNAME"))} {
+		if validStartupHostname(candidate, development) && !strings.EqualFold(candidate, "localhost") {
+			return candidate
+		}
+	}
+	if address := globalIPv6(); address != "" {
+		return address
+	}
+	return globalIPv4()
+}
+
+func validStartupHostname(value string, development bool) bool {
+	value = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
+	if value == "" || strings.ContainsAny(value, " /\\?#@") || net.ParseIP(value) != nil ||
+		strings.HasSuffix(value, ".onion") || strings.HasSuffix(value, ".i2p") || strings.HasSuffix(value, ".exit") {
+		return false
+	}
+	if value == "localhost" {
+		return development
+	}
+	for _, label := range strings.Split(value, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, char := range label {
+			if (char < 'a' || char > 'z') && (char < '0' || char > '9') && char != '-' {
+				return false
+			}
+		}
+	}
+	if !strings.Contains(value, ".") {
+		return false
+	}
+	if development {
+		return true
+	}
+	suffix, icann := publicsuffix.PublicSuffix(value)
+	if !icann || suffix == "localhost" || suffix == "test" || suffix == "example" || suffix == "invalid" {
+		return false
+	}
+	_, err := publicsuffix.EffectiveTLDPlusOne(value)
+	return err == nil
 }
 
 func loggerConfig(settings config.LogsConfig, logDir string) logger.Config {
@@ -2112,6 +2478,9 @@ func createDefaultConfig(appPaths *paths.Paths) *config.Config {
 			Update:    config.UpdateConfig{Branch: "stable"},
 		},
 	}
+	cfg.Server.Tor = config.DefaultTorConfig()
+	cfg.Server.I2P = config.DefaultI2PConfig()
+	cfg.Server.I2P.Enabled = appPaths.Container
 	cfg.Server.Security.Reports.RetentionDays = 365
 	logs := config.LogsConfig{
 		Defaults: config.LogDefaultsConfig{Rotate: "weekly,50MB", Keep: "none"},
@@ -2168,6 +2537,9 @@ server:
   # Server listening port (64000-64999 range recommended)
   port: %d
 
+  # URL prefix (auto-detected from a trusted reverse proxy when present)
+  baseurl: /
+
   # Create and check a PID file outside containers
   pidfile: %t
 
@@ -2220,6 +2592,10 @@ server:
     cli_min_version: ""
 
   notifications:
+    disk_low:
+      enabled: true
+      threshold_percent: 85
+      repeat: 24h
     email:
       smtp:
         host: ""
@@ -2245,7 +2621,6 @@ server:
         update_installed: true
         update_failed: true
         update_staged: true
-        disk_low: true
         database_error: true
 
   contact:

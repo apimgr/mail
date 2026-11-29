@@ -16,6 +16,7 @@ import (
 type OwnerTokenIdentity struct {
 	OwnerID string
 	Kind    string
+	Scope   string
 }
 
 // OwnerTokenRecord contains only fields safe for token-list responses.
@@ -24,6 +25,7 @@ type OwnerTokenRecord struct {
 	OwnerID     string
 	Kind        string
 	Name        sql.NullString
+	Scope       string
 	TokenPrefix string
 	TokenLast4  string
 	CreatedAt   int64
@@ -36,7 +38,7 @@ type OwnerTokenRecord struct {
 func (db *DB) ListOwnerTokens(ctx context.Context, ownerID string) ([]OwnerTokenRecord, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	rows, err := db.ServerReadDB.QueryContext(ctx, `SELECT id, owner_id, kind, name, token_prefix, token_last4, created_at,
+	rows, err := db.ServerReadDB.QueryContext(ctx, `SELECT id, owner_id, kind, name, scope, token_prefix, token_last4, created_at,
 		last_used_at, expires_at, revoked_at FROM api_tokens WHERE owner_id = ? ORDER BY kind, created_at`, ownerID)
 	if err != nil {
 		return nil, fmt.Errorf("list owner tokens: %w", err)
@@ -45,7 +47,7 @@ func (db *DB) ListOwnerTokens(ctx context.Context, ownerID string) ([]OwnerToken
 	var records []OwnerTokenRecord
 	for rows.Next() {
 		var record OwnerTokenRecord
-		if err := rows.Scan(&record.ID, &record.OwnerID, &record.Kind, &record.Name, &record.TokenPrefix, &record.TokenLast4,
+		if err := rows.Scan(&record.ID, &record.OwnerID, &record.Kind, &record.Name, &record.Scope, &record.TokenPrefix, &record.TokenLast4,
 			&record.CreatedAt, &record.LastUsedAt, &record.ExpiresAt, &record.RevokedAt); err != nil {
 			return nil, fmt.Errorf("read owner token: %w", err)
 		}
@@ -97,8 +99,8 @@ func (db *DB) CreateOwnerPrimaryToken(ctx context.Context, tokenHash, tokenPrefi
 			return fmt.Errorf("create owner: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO api_tokens
-			(id, owner_id, kind, token_hash, token_prefix, token_last4, token_enc)
-			VALUES (?, ?, 'primary', ?, ?, ?, ?)`, tokenID.String(), ownerID.String(), tokenHash, tokenPrefix, tokenLast4, tokenEnc); err != nil {
+			(id, owner_id, kind, scope, token_hash, token_prefix, token_last4, token_enc)
+			VALUES (?, ?, 'primary', 'global', ?, ?, ?, ?)`, tokenID.String(), ownerID.String(), tokenHash, tokenPrefix, tokenLast4, tokenEnc); err != nil {
 			return fmt.Errorf("create primary token: %w", err)
 		}
 		return nil
@@ -200,7 +202,7 @@ func (db *DB) ResolveOwnerToken(ctx context.Context, tokenPrefix, tokenHash stri
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	rows, err := db.ServerReadDB.QueryContext(ctx, `SELECT owner_id, kind, token_hash, expires_at, revoked_at
+	rows, err := db.ServerReadDB.QueryContext(ctx, `SELECT owner_id, kind, scope, token_hash, expires_at, revoked_at
 		FROM api_tokens WHERE token_prefix = ?`, tokenPrefix)
 	if err != nil {
 		return OwnerTokenIdentity{}, false, fmt.Errorf("resolve owner token: %w", err)
@@ -211,7 +213,7 @@ func (db *DB) ResolveOwnerToken(ctx context.Context, tokenPrefix, tokenHash stri
 		var identity OwnerTokenIdentity
 		var storedHash string
 		var expiresAt, revokedAt sql.NullInt64
-		if err := rows.Scan(&identity.OwnerID, &identity.Kind, &storedHash, &expiresAt, &revokedAt); err != nil {
+		if err := rows.Scan(&identity.OwnerID, &identity.Kind, &identity.Scope, &storedHash, &expiresAt, &revokedAt); err != nil {
 			return OwnerTokenIdentity{}, false, fmt.Errorf("read owner token: %w", err)
 		}
 		if subtle.ConstantTimeCompare([]byte(storedHash), []byte(tokenHash)) != 1 {

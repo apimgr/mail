@@ -54,6 +54,9 @@ func TestLoadAppliesDefaultsAndExpandsEnvironment(t *testing.T) {
 	if cfg.Server.Update.Branch != "stable" || cfg.Server.Update.AutoInstall || cfg.Server.Update.DeferDays != 0 {
 		t.Fatalf("update defaults = %#v", cfg.Server.Update)
 	}
+	if cfg.Server.Tor.MaxCircuits != 32 || cfg.Server.Tor.StartupTimeout != 60 || cfg.Server.Tor.CircuitTimeout != 60 || cfg.Server.Tor.BootstrapTimeout != 180 || !cfg.Server.Tor.SafeLogging || cfg.Server.Tor.MaxStreamsPerCircuit != 100 || !cfg.Server.Tor.CloseCircuitOnStreamLimit || cfg.Server.Tor.BandwidthRate != "1 MB" || cfg.Server.Tor.BandwidthBurst != "2 MB" || cfg.Server.Tor.MaxMonthlyBandwidth != "100 GB" || cfg.Server.Tor.NumIntroPoints != 3 || cfg.Server.Tor.VirtualPort != 80 {
+		t.Fatalf("Tor defaults = %#v", cfg.Server.Tor)
+	}
 	emailDefaults := cfg.Server.Notifications.Email
 	if emailDefaults.SMTP.Port != 587 || emailDefaults.SMTP.TLS != "auto" || emailDefaults.Events.SecurityAlert != true || emailDefaults.Events.Startup {
 		t.Fatalf("email notification defaults = %#v", emailDefaults)
@@ -61,14 +64,158 @@ func TestLoadAppliesDefaultsAndExpandsEnvironment(t *testing.T) {
 	if !slices.Equal(cfg.Web.Robots.Allow, []string{"/", "/api"}) {
 		t.Fatalf("robots defaults = %#v", cfg.Web.Robots.Allow)
 	}
+	if cfg.Server.Branding.Title != "mail" || cfg.Server.Branding.Tagline != "" || cfg.Server.Branding.Description != "" {
+		t.Fatalf("branding defaults = %#v", cfg.Server.Branding)
+	}
 	if !slices.Equal(cfg.Server.CORS.AllowedOrigins, []string{"*"}) || !cfg.Server.CORS.AllowCredentials || cfg.Server.CORS.MaxAge != 86400 {
 		t.Fatalf("CORS defaults = %#v", cfg.Server.CORS)
+	}
+	if cfg.Server.CSRF.Enabled == nil || !*cfg.Server.CSRF.Enabled || cfg.Server.CSRF.Secure != "auto" || len(cfg.Server.CSRF.ExemptPaths) != 0 {
+		t.Fatalf("CSRF defaults = %#v", cfg.Server.CSRF)
 	}
 	if cfg.Server.RateLimit.Read.Requests != 120 || cfg.Server.RateLimit.Read.Window != 60 || cfg.Server.RateLimit.Write.Requests != 10 || cfg.Server.RateLimit.Write.Window != 60 || cfg.Server.RateLimit.Health.Requests != 120 || cfg.Server.RateLimit.Strict.Requests != 10 || cfg.Server.RateLimit.Strict.Window != 900 || cfg.Server.RateLimit.AuthFailures.Requests != 5 || cfg.Server.RateLimit.GlobalBurst != 240 {
 		t.Fatalf("rate limit defaults = %#v", cfg.Server.RateLimit)
 	}
 	if Get() != cfg || GetConfigPath() != path {
 		t.Fatal("global config state was not updated")
+	}
+}
+
+func TestCSRFConfigLoadsValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	contents := "server:\n  csrf:\n    enabled: false\n    secure: true\n    exempt_paths:\n      - /server/webhook/*\n"
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.CSRF.Enabled == nil || *cfg.Server.CSRF.Enabled || cfg.Server.CSRF.Secure != "true" || !slices.Equal(cfg.Server.CSRF.ExemptPaths, []string{"/server/webhook/*"}) {
+		t.Fatalf("loaded CSRF configuration = %#v", cfg.Server.CSRF)
+	}
+}
+
+func TestBrandingHealthValuesLoadFromYAML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "branding.yml")
+	content := "server:\n  branding:\n    title: \"Mail Operations\"\n    tagline: \"Operator managed mail\"\n    description: \"Mail service administration.\"\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Branding.Title != "Mail Operations" || cfg.Server.Branding.Tagline != "Operator managed mail" || cfg.Server.Branding.Description != "Mail service administration." {
+		t.Fatalf("loaded branding = %#v", cfg.Server.Branding)
+	}
+}
+
+func TestMaintenanceDropinLoadsCLIBinaryPolicy(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  port: 8080\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dropinDir := filepath.Join(root, "yaml.d")
+	if err := os.Mkdir(dropinDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	contents := "cli:\n  binary_download:\n    dir: /srv/mail/cli\n    require_auth: true\n"
+	if err := os.WriteFile(filepath.Join(dropinDir, "maintenance.yml"), []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CLI.BinaryDownload.Dir != "/srv/mail/cli" || !cfg.CLI.BinaryDownload.RequireAuth {
+		t.Fatalf("CLI binary download config = %#v", cfg.CLI.BinaryDownload)
+	}
+}
+
+func TestTorConfigValuesAndRangeFallbacks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	data := []byte("server:\n  tor:\n    binary: /usr/bin/tor\n    expose: true\n    contact_email: tor@example.test\n    use_network: true\n    max_circuits: 64\n    startup_timeout: 90\n    safe_logging: false\n    close_circuit_on_stream_limit: false\n    virtual_port: 443\n")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.Tor.Binary != "/usr/bin/tor" || !cfg.Server.Tor.Expose || cfg.Server.Tor.ContactEmail != "tor@example.test" || !cfg.Server.Tor.UseNetwork || cfg.Server.Tor.MaxCircuits != 64 || cfg.Server.Tor.StartupTimeout != 90 || cfg.Server.Tor.SafeLogging || cfg.Server.Tor.CloseCircuitOnStreamLimit || cfg.Server.Tor.VirtualPort != 443 {
+		t.Fatalf("loaded Tor configuration = %#v", cfg.Server.Tor)
+	}
+	cfg.Server.Tor.MaxCircuits = 129
+	cfg.Server.Tor.StartupTimeout = 9
+	cfg.Server.Tor.VirtualPort = 65536
+	cfg.Server.Tor.BandwidthRate = "1 MB\nControlPort 0"
+	cfg.Server.Tor.BandwidthBurst = "2 MB extra"
+	cfg.Server.Tor.MaxMonthlyBandwidth = "unlimited\nExitRelay 1"
+	validateTorConfig(&cfg.Server.Tor)
+	if cfg.Server.Tor.MaxCircuits != 32 || cfg.Server.Tor.StartupTimeout != 60 || cfg.Server.Tor.VirtualPort != 80 || cfg.Server.Tor.BandwidthRate != "1 MB" || cfg.Server.Tor.BandwidthBurst != "2 MB" || cfg.Server.Tor.MaxMonthlyBandwidth != "100 GB" {
+		t.Fatalf("invalid Tor settings did not fall back to defaults: %#v", cfg.Server.Tor)
+	}
+}
+
+func TestNormalizeBaseURL(t *testing.T) {
+	for input, want := range map[string]string{
+		"": "/", "/": "/", "/myproject/": "/myproject", "/api/v2": "/api/v2",
+		"relative": "/", "/a/../b": "/", "/a?b": "/", "/a#b": "/",
+	} {
+		if got := NormalizeBaseURL(input); got != want {
+			t.Errorf("NormalizeBaseURL(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestLoadBaseURL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	if err := os.WriteFile(path, []byte("server:\n  baseurl: /mail/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Server.BaseURL != "/mail" {
+		t.Fatalf("server.baseurl = %q, want /mail", cfg.Server.BaseURL)
+	}
+}
+
+func TestTrustedProxyConfigShape(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.yml")
+	data := []byte("server:\n  trusted_proxies:\n    additional:\n      - 203.0.113.0/24\n    client_ip_header: X-Real-IP\n")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Server.TrustedProxies.Additional) != 1 || cfg.Server.TrustedProxies.Additional[0] != "203.0.113.0/24" || cfg.Server.TrustedProxies.ClientIPHeader != "X-Real-IP" {
+		t.Fatalf("trusted proxy config = %#v", cfg.Server.TrustedProxies)
+	}
+}
+
+func TestI2PConfigDefaultsAndValidation(t *testing.T) {
+	defaults := DefaultI2PConfig()
+	if defaults.SAMAddress != "127.0.0.1:7656" || defaults.VirtualPort != 80 || defaults.InboundLength != 3 || defaults.OutboundLength != 3 || defaults.InboundQuantity != 5 || defaults.OutboundQuantity != 5 || defaults.SignatureType != 7 || defaults.BootstrapTimeout != 300 {
+		t.Fatalf("I2P defaults = %#v", defaults)
+	}
+	cfg := defaults
+	cfg.SAMAddress = "invalid-address"
+	cfg.VirtualPort = 65536
+	cfg.InboundLength = 8
+	cfg.OutboundLength = -1
+	cfg.InboundQuantity = 17
+	cfg.OutboundQuantity = 0
+	cfg.SignatureType = 4
+	cfg.BootstrapTimeout = 601
+	validateI2PConfig(&cfg)
+	if cfg.SAMAddress != defaults.SAMAddress || cfg.VirtualPort != defaults.VirtualPort || cfg.InboundLength != defaults.InboundLength || cfg.OutboundLength != defaults.OutboundLength || cfg.InboundQuantity != defaults.InboundQuantity || cfg.OutboundQuantity != defaults.OutboundQuantity || cfg.SignatureType != defaults.SignatureType || cfg.BootstrapTimeout != defaults.BootstrapTimeout {
+		t.Fatalf("invalid I2P settings did not fall back to defaults: %#v", cfg)
 	}
 }
 
@@ -80,6 +227,8 @@ func TestConfigurationInvalidValuesUseDefaults(t *testing.T) {
 	cfg.Server.Security.Reports.RetentionDays = 0
 	cfg.Server.Notifications.Email.SMTP.Port = 0
 	cfg.Server.Notifications.Email.SMTP.TLS = "invalid"
+	cfg.Server.Notifications.DiskLow.ThresholdPercent = 101
+	cfg.Server.Notifications.DiskLow.Repeat = "0s"
 	cfg.Server.Logs.Level = "trace"
 	cfg.Server.Update.Branch = "daily"
 	cfg.Server.Update.DeferDays = 366
@@ -94,6 +243,9 @@ func TestConfigurationInvalidValuesUseDefaults(t *testing.T) {
 	}
 	if cfg.Server.Notifications.Email.SMTP.Port != 587 || cfg.Server.Notifications.Email.SMTP.TLS != "auto" {
 		t.Fatalf("invalid SMTP config did not fall back: %#v", cfg.Server.Notifications.Email.SMTP)
+	}
+	if !cfg.Server.Notifications.DiskLow.Enabled || cfg.Server.Notifications.DiskLow.ThresholdPercent != 85 || cfg.Server.Notifications.DiskLow.Repeat != "24h" {
+		t.Fatalf("invalid disk-low settings did not fall back: %#v", cfg.Server.Notifications.DiskLow)
 	}
 	if cfg.Server.Logs.Level != "" {
 		t.Fatalf("invalid log level did not fall back to mode default: %q", cfg.Server.Logs.Level)
@@ -119,7 +271,7 @@ func TestLoadUsesCanonicalServerDatabaseSection(t *testing.T) {
 
 func TestLoadUsesCanonicalEmailNotificationSection(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.yml")
-	data := []byte("server:\n  fqdn: mail.example.test\n  notifications:\n    email:\n      smtp:\n        host: relay.example.test\n        port: 465\n        tls: auto\n      from:\n        name: Mail\n        email: no-reply@mail.example.test\n      reply_to: postmaster@mail.example.test\n      events:\n        startup: true\n")
+	data := []byte("server:\n  fqdn: mail.example.test\n  notifications:\n    disk_low:\n      enabled: false\n      threshold_percent: 90\n      repeat: 1h\n    email:\n      smtp:\n        host: relay.example.test\n        port: 465\n        tls: auto\n      from:\n        name: Mail\n        email: no-reply@mail.example.test\n      reply_to: postmaster@mail.example.test\n      events:\n        startup: true\n")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +282,10 @@ func TestLoadUsesCanonicalEmailNotificationSection(t *testing.T) {
 	email := cfg.Server.Notifications.Email
 	if email.SMTP.Host != "relay.example.test" || email.SMTP.Port != 465 || email.SMTP.TLS != "auto" || email.From.Name != "Mail" || email.From.Email != "no-reply@mail.example.test" || email.ReplyTo != "postmaster@mail.example.test" || !email.Events.Startup {
 		t.Fatalf("loaded email notification config = %#v", email)
+	}
+	diskLow := cfg.Server.Notifications.DiskLow
+	if diskLow.Enabled || diskLow.ThresholdPercent != 90 || diskLow.Repeat != "1h" {
+		t.Fatalf("loaded disk-low notification config = %#v", diskLow)
 	}
 }
 
@@ -196,7 +352,7 @@ func TestLoadRobotsRules(t *testing.T) {
 func TestLoadPrivacyServicesAndDPOContact(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "server.yml")
-	data := []byte("server:\n  contact:\n    dpo:\n      name: Privacy Officer\n      email: dpo@example.test\n    general:\n      email: general@example.test\n  privacy:\n    third_party:\n      services:\n        - name: Mail provider\n          purpose: Delivery\n          data_sent: Recipient address\n          policy_url: https://provider.example/privacy\n")
+	data := []byte("server:\n  contact:\n    dpo:\n      name: Privacy Officer\n      email: dpo@example.test\n    abuse:\n      email: abuse@example.test\n    general:\n      email: general@example.test\n  privacy:\n    third_party:\n      services:\n        - name: Mail provider\n          purpose: Delivery\n          data_sent: Recipient address\n          policy_url: https://provider.example/privacy\n")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +368,7 @@ func TestLoadPrivacyServicesAndDPOContact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Server.Contact.DPO.Name != "Privacy Officer" || cfg.Server.Contact.DPO.Email != "dpo@example.test" || cfg.Server.Contact.General.Email != "general@example.test" {
+	if cfg.Server.Contact.DPO.Name != "Privacy Officer" || cfg.Server.Contact.DPO.Email != "dpo@example.test" || cfg.Server.Contact.Abuse.Email != "abuse@example.test" || cfg.Server.Contact.General.Email != "general@example.test" {
 		t.Fatalf("DPO contact = %+v", cfg.Server.Contact)
 	}
 	if len(cfg.Server.Privacy.ThirdParty.Services) != 1 || cfg.Server.Privacy.ThirdParty.Services[0].Name != "Mail provider" || cfg.Server.Privacy.ThirdParty.Services[0].PolicyURL != "https://provider.example/privacy" {

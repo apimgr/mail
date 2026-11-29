@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/apimgr/mail/src/config"
 )
@@ -51,7 +52,11 @@ func TestDebugRoutesRequireOperatorBearerToken(t *testing.T) {
 			if test.header != "" {
 				request.Header.Set(test.headerName, test.header)
 			}
+			started := time.Now()
 			server.Handler().ServeHTTP(recorder, request)
+			if elapsed := time.Since(started); elapsed < authFailureResponseFloor {
+				t.Errorf("authentication failure returned in %s, want at least %s", elapsed, authFailureResponseFloor)
+			}
 			if recorder.Code != http.StatusUnauthorized {
 				t.Fatalf("status = %d, want 401", recorder.Code)
 			}

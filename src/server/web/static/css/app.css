@@ -253,6 +253,9 @@ form button { grid-column: 2; }
 .cookie-buttons button { min-height: 2.5rem; color: #fff; background: transparent; border-color: #fff; }
 .cookie-buttons form:last-child button { color: #4e3460; background: #fff; }
 .form-actions { display: flex; justify-content: flex-end; align-items: center; gap: var(--space-3); grid-column: 1 / -1; }
+.form-section-heading { grid-column: 1 / -1; margin-block: var(--space-3) 0; }
+.preferences-actions { flex-wrap: wrap; gap: var(--space-4); margin-block-end: var(--space-6); }
+.preferences-reset-group { margin-inline-start: auto; }
 fieldset { grid-column: 1 / -1; display: grid; gap: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3); }
 fieldset label, .section-card form label { display: flex; align-items: center; gap: var(--space-2); }
 [popover] { max-width: min(34rem, calc(100vw - 2rem)); padding: var(--space-4); color: var(--fg); background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--radius); }
@@ -306,7 +309,9 @@ fieldset label, .section-card form label { display: flex; align-items: center; g
 .token-field-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .token-revoke-primary { border-color: var(--error-fg); }
 .btn-primary { color: var(--bg); background: var(--accent); border-color: var(--accent); font-weight: var(--font-weight-semibold); }
+.btn-secondary { display: inline-flex; align-items: center; min-height: 2.75rem; padding: var(--space-2) var(--space-3); color: var(--fg); background: transparent; border: 1px solid var(--border); border-radius: var(--radius); font: inherit; font-weight: var(--font-weight-medium); text-decoration: none; }
 .btn-danger { color: var(--error-fg); background: transparent; border-color: var(--error-fg); font-weight: var(--font-weight-semibold); }
+.btn-danger:hover { background: var(--error-bg); border-color: var(--error-fg); }
 .btn-danger-ghost { color: var(--error-fg); background: transparent; border-color: var(--error-fg); }
 .token-card [popover] form { display: grid; gap: var(--space-3); }
 .honeypot { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; }

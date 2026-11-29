@@ -106,9 +106,10 @@ alias list/create/delete, virtual-mailbox forwarding list/create/delete, and ser
 operator-protected server handlers. Queue list/detail, message flush/hold/
 release/delete, flush-all, and queue statistics have operator-protected
 handlers; the Postfix process permissions still determine whether privileged
-queue mutations can run. Queue POST actions require `--force` in non-interactive
-runs or terminal confirmation, like DELETE commands. Config, delivery/spam
-statistics, and log operations remain pending.
+queue mutations can run. Delivery/spam statistics and sanitized log operations
+also have matching API handlers. Queue POST actions require `--force` in
+non-interactive runs or terminal confirmation, like DELETE commands. Config
+management has no server API because configuration is file-only.
 
 ```sh
 mail-cli --server https://mail.example status

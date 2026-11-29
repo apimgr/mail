@@ -214,7 +214,7 @@ func TestCreateSecurityReportRejectsAKeyChangedDuringEncryption(t *testing.T) {
 	created := time.Now().UTC().Truncate(time.Second)
 	metadata := PGPKeyMetadata{
 		Fingerprint: "0123456789ABCDEF0123456789ABCDEF01234567",
-		CreatedAt: created, ExpiresAt: created.AddDate(2, 0, 0),
+		CreatedAt:   created, ExpiresAt: created.AddDate(2, 0, 0),
 		KeyserversPublished: []PGPKeyserverPublication{},
 	}
 	if err := db.SavePGPKeyMetadata(ctx, metadata); err != nil {

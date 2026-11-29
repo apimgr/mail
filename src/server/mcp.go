@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -31,6 +32,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
 		return
 	}
+	started := time.Now()
 	if origin := r.Header.Get("Origin"); origin != "" && !s.mcpOriginAllowed(r, origin) {
 		s.mcpFailure(w, http.StatusForbidden, nil, -32003, "Origin not allowed")
 		return
@@ -41,8 +43,12 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !valid {
+		s.recordAuthFailure(r)
+		if remaining := time.Until(started.Add(authFailureResponseFloor)); remaining > 0 {
+			time.Sleep(remaining)
+		}
 		w.Header().Set("WWW-Authenticate", `Bearer realm="mail"`)
-		s.mcpFailure(w, http.StatusUnauthorized, nil, -32001, "Invalid or missing bearer token")
+		s.mcpFailure(w, http.StatusUnauthorized, nil, -32001, "Invalid credentials")
 		return
 	}
 	var request mcpRequest
@@ -223,6 +229,12 @@ func (s *Server) mcpOriginAllowed(r *http.Request, origin string) bool {
 	parsed, err := url.Parse(origin)
 	if err != nil || parsed.Host == "" || parsed.Path != "" && parsed.Path != "/" {
 		return false
+	}
+	if s.isTorRequest(r) {
+		return strings.EqualFold(strings.TrimRight(origin, "/"), "http://"+s.torManager.OnionAddress())
+	}
+	if s.isI2PRequest(r) {
+		return strings.EqualFold(strings.TrimRight(origin, "/"), "http://"+s.i2pManager.Address())
 	}
 	requestOrigin := "http://" + r.Host
 	if s.requestIsHTTPS(r) {

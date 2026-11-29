@@ -23,6 +23,7 @@ keys.
 | `DEBUG` | Enables diagnostics; debug routes also require the operator Bearer token. |
 | `DOMAIN` | Overrides the detected host name and contributes trusted public CORS origins. |
 | `PID_FILE` | PID-file path; overridden by `--pid`. |
+| `I2P_ENABLED` | Explicitly enables or disables the I2P eepsite; the default is on in an application container and off elsewhere. |
 | `NO_COLOR`, `TERM` | Control terminal color and ANSI output. |
 | `CONFIG_DIR`, `DATA_DIR`, `CACHE_DIR`, `LOG_DIR`, `BACKUP_DIR` | Override the corresponding runtime directories. |
 | `DATABASE_DIR`, `SECURITY_DIR`, `SSL_DIR` | Override the SQLite, security-data, and SSL directories. |
@@ -34,6 +35,38 @@ settings. Secrets should be supplied through protected configuration files or
 the relevant environment variable, and must not be placed in command-line
 arguments that may appear in process listings.
 
+## Overlay networking
+
+Tor starts automatically when its binary is available. I2P defaults to off on
+bare metal, virtual machines, and system containers; it defaults to on in an
+application container. An explicit `server.i2p.enabled`, `I2P_ENABLED`, or
+`--i2p` setting takes precedence over that computed default. The Docker image
+does not set `I2P_ENABLED`.
+
+```yaml
+server:
+  tor:
+    expose: false
+    binary: "" # Empty selects tor from PATH.
+    virtual_port: 80
+  i2p:
+    expose: false
+    binary: "" # Empty selects i2pd from PATH before trying SAM.
+    sam_address: 127.0.0.1:7656
+    virtual_port: 80
+    inbound_length: 3
+    outbound_length: 3
+    inbound_quantity: 5
+    outbound_quantity: 5
+    signature_type: 7
+    bootstrap_timeout: 300
+```
+
+Tor and I2P public hostnames are included in health and discovery only when
+their respective `expose` setting is true. The local `--status` command can
+show saved addresses regardless of public exposure. See the
+[integration guide](integrations.md) for provider lifecycle and health states.
+
 ## Configuration sections
 
 The current loader exposes the following sections. Some settings are reserved
@@ -42,12 +75,31 @@ does not mean the corresponding behavior is available.
 
 | Section | Current keys and purpose |
 |---|---|
-| `server` | Listener (`port`, `address`, `pidfile`, `daemonize`), `baseurl`, mode/logging, FQDN reference, admin path, setup token, maintenance/debug flags, database and SSL settings, update channel/policy, scheduler, trusted proxies, CORS, request limits, session defaults, rate limits, notifications, token limits, i18n, tracking, contact addresses, branding content, help pages, privacy/consent/cookies/retention/third parties, and optional root health alias. |
+| `server` | Listener (`port`, `address`, `pidfile`, `daemonize`), `baseurl`, mode/logging, FQDN reference, admin path, setup token, maintenance/debug flags, database and SSL settings, update channel/policy, scheduler, trusted proxies, CORS, CSRF (`enabled`, `secure`, `exempt_paths`), request limits, session defaults, rate limits, notifications, token limits, Tor and I2P overlay settings, i18n, tracking, contact addresses, branding content, help pages, privacy/consent/cookies/retention/third parties, and optional root health alias. |
 | `cli` | `binary_download.dir` selects the operator-provisioned CLI release directory (default `{data_dir}/cli`); `binary_download.require_auth` optionally requires a Bearer token for downloads (default `false`). Configure this in `yaml.d/maintenance.yml`. |
 | `database` and `server.database` | Driver, URL, token, and connection pool limits. SQLite is the default; libSQL is remote-only. Legacy top-level settings are migrated into the server configuration. |
 | `ssl` and `server.ssl` | SSL enablement, certificate and key paths, Let's Encrypt enablement, contact email, and staging mode. Listener TLS and certificate lifecycle are not implemented. |
 | `email` | Legacy SMTP settings. Current outgoing notification delivery uses `server.notifications.email`. |
 | `web` | `security.policy` and `robots.allow`/`robots.deny`. |
+
+Project title, tagline, and description live in `server.branding` and are
+used by the About page and public health endpoint. The title defaults to
+`mail`; tagline and description default to empty. Set these values in
+`yaml.d/branding.yml` for a deployment-specific identity:
+
+```yaml
+server:
+  branding:
+    title: "Mail"
+    tagline: "Self-hosted mail infrastructure management"
+    description: "A management service for mail infrastructure and its supporting services."
+```
+
+Frontend CSRF protection is enabled by default. Set `server.csrf.secure` to
+`auto` (default), `true`, or `false` to control the CSRF cookie's Secure flag.
+`server.csrf.exempt_paths` accepts up to 100 frontend path glob patterns;
+`/api/**` routes are outside the CSRF middleware scope. Disable CSRF only for
+deployments with no browser forms.
 
 Sensitive values such as `server.token`, encryption keys, database tokens, and
 SMTP passwords belong in `secrets.yml`; do not include them in `server.yml`,
@@ -133,6 +185,10 @@ reachable libSQL server. SMTP notifications use
 `server.notifications.email`, with credentials optionally supplied through the
 `SMTP_*` environment variables. The operator email address has no generated
 default: set it at `server.contact.admin.email` to enable event notifications.
+Disk-space alerts are configured separately under
+`server.notifications.disk_low`; the switch controls both the check and its
+email, with one alert per filesystem volume and repeat reminders while usage
+stays above the threshold.
 
 ```yaml
 server:
@@ -140,6 +196,10 @@ server:
     admin:
       email: operator@example.com
   notifications:
+    disk_low:
+      enabled: true
+      threshold_percent: 85
+      repeat: 24h
     email:
       smtp:
         host: smtp.example.com
@@ -387,6 +447,8 @@ The privacy API and page include these manually configured third-party services.
 An enabled supported `server.tracking.type` also adds its analytics provider.
 The DPO page and JSON mirror use `server.contact.dpo.email`, falling back to
 `server.contact.general.email`; the admin address is never exposed there.
+The contact chooser publishes `server.contact.abuse.email` when set, otherwise
+`server.contact.general.email`; it never publishes the admin address.
 `server.branding.content.header` is inserted after the built-in header actions
 on every public page. `.about` and `.privacy` extend their built-in pages;
 `.terms` replaces the built-in terms. `.footer` replaces the custom branding

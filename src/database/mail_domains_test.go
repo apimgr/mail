@@ -387,6 +387,10 @@ func TestMailUserWriteLifecycle(t *testing.T) {
 	if err != nil || user.Email != "info@example.test" || user.QuotaBytes != 2048 || !user.Enabled {
 		t.Fatalf("CreateMailUser() = %#v, %v", user, err)
 	}
+	var ownerType, ownerID string
+	if err := db.UsersReadDB.QueryRowContext(ctx, `SELECT owner_type, owner_id FROM mail_mailboxes WHERE public_id = ?`, user.ID).Scan(&ownerType, &ownerID); err != nil || ownerType != "system" || ownerID != "system" {
+		t.Fatalf("created mailbox owner = %q/%q, err=%v; want system/system", ownerType, ownerID, err)
+	}
 	if _, err := db.CreateMailUser(ctx, "info", "example.test", "$argon2id$other", 0, true); !errors.Is(err, ErrMailUserConflict) {
 		t.Fatalf("duplicate CreateMailUser() error = %v", err)
 	}

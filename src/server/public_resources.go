@@ -8,37 +8,320 @@ import (
 	"net"
 	"net/http"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/apimgr/mail/src/common/api"
 	"github.com/apimgr/mail/src/common/security"
+	"golang.org/x/net/publicsuffix"
 )
 
 var publicHostname = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$`)
 
+const publicProjectName = "mail"
+
 func (s *Server) buildPublicURL(r *http.Request, path string) string {
-	host := r.Host
-	if s.isTrustedProxy(r) {
-		if forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); validPublicHost(forwarded) {
-			host = forwarded
+	basePath := s.requestBasePath(r)
+	if s.isI2PRequest(r) {
+		if address := s.i2pManager.Address(); address != "" {
+			return "http://" + address + prefixURLPath(basePath, path)
 		}
 	}
-	if !validPublicHost(host) && validPublicHost(s.cfg.Server.FQDN) {
-		host = s.cfg.Server.FQDN
+	if s.isTorRequest(r) {
+		if onion := s.torManager.OnionAddress(); onion != "" {
+			return "http://" + onion + prefixURLPath(basePath, path)
+		}
 	}
-	if !validPublicHost(host) {
-		host = "localhost"
+	host := ""
+	if s.isTrustedProxy(r) {
+		for _, header := range []string{"X-Forwarded-Host", "X-Real-Host", "X-Original-Host"} {
+			if forwarded := firstHeaderValue(r.Header.Get(header)); validPublicHost(forwarded) && !isLoopbackHostname(hostnameOnly(forwarded)) && s.allowedPublicHost(forwarded) {
+				host = forwarded
+				break
+			}
+		}
+	}
+	if host == "" {
+		candidate := strings.TrimSpace(r.Host)
+		if validPublicHost(candidate) && !isLoopbackHostname(hostnameOnly(candidate)) && s.allowedPublicHost(candidate) {
+			host = candidate
+		}
+	}
+	if host == "" {
+		host = s.configuredPublicHost()
+	}
+	if host == "" {
+		return ""
 	}
 	proto := "http"
 	if s.requestIsHTTPS(r) {
 		proto = "https"
 	}
-	return proto + "://" + host + path
+	trustedProxy := s.isTrustedProxy(r)
+	port := forwardedPort(r, trustedProxy)
+	if port == "" {
+		port = hostPort(host)
+	}
+	if port == "" && !trustedProxy && s.cfg != nil && s.cfg.Server.Port > 0 {
+		port = strconv.Itoa(s.cfg.Server.Port)
+	}
+	if port != "" {
+		host = hostWithoutPort(host)
+		if !isDefaultURLPort(proto, port) {
+			host = net.JoinHostPort(strings.Trim(host, "[]"), port)
+			if strings.Contains(host, "::") {
+				host = "[" + strings.Trim(host, "[]") + "]:" + port
+			}
+		}
+	} else if hostPort := hostPort(host); hostPort != "" && isDefaultURLPort(proto, hostPort) {
+		host = hostWithoutPort(host)
+	}
+	if address, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil && address.Is6() && !strings.HasPrefix(host, "[") {
+		host = "[" + address.String() + "]"
+	}
+	return proto + "://" + host + prefixURLPath(basePath, path)
+}
+
+func (s *Server) requestBasePath(r *http.Request) string {
+	if r != nil {
+		if prefix, ok := r.Context().Value(basePathContextKey{}).(string); ok {
+			return prefix
+		}
+	}
+	if s.isTorRequest(r) || s.isI2PRequest(r) {
+		if s.cfg != nil {
+			return normalizeRequestBasePath(s.cfg.Server.BaseURL)
+		}
+		return ""
+	}
+	if s.isTrustedProxy(r) {
+		for _, header := range []string{"X-Forwarded-Prefix", "X-Forwarded-Path", "X-Script-Name"} {
+			if value := normalizeRequestBasePath(firstHeaderValue(r.Header.Get(header))); value != "" {
+				return value
+			}
+		}
+	}
+	if s.cfg != nil {
+		return normalizeRequestBasePath(s.cfg.Server.BaseURL)
+	}
+	return ""
+}
+
+func normalizeRequestBasePath(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "/" || !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "?#\\%") {
+		return ""
+	}
+	for _, segment := range strings.Split(value, "/") {
+		if segment == "." || segment == ".." {
+			return ""
+		}
+	}
+	cleaned := path.Clean(value)
+	if cleaned == "/" || cleaned == "." {
+		return ""
+	}
+	return cleaned
+}
+
+func prefixURLPath(prefix, target string) string {
+	if prefix == "" || target == "" || !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
+		return target
+	}
+	pathPart, suffix := target, ""
+	if i := strings.IndexAny(target, "?#"); i >= 0 {
+		pathPart, suffix = target[:i], target[i:]
+	}
+	if pathPart == prefix || strings.HasPrefix(pathPart, prefix+"/") {
+		return pathPart + suffix
+	}
+	return prefix + pathPart + suffix
+}
+
+func firstHeaderValue(value string) string {
+	if first, _, ok := strings.Cut(value, ","); ok {
+		value = first
+	}
+	return strings.TrimSpace(value)
+}
+
+func (s *Server) configuredPublicHost() string {
+	for _, candidate := range strings.Split(os.Getenv("DOMAIN"), ",") {
+		candidate = strings.TrimSpace(candidate)
+		if s.validConfiguredHostname(candidate) && !isOverlayHost(candidate) {
+			return candidate
+		}
+	}
+	for _, candidate := range hostnameCandidates() {
+		if s.validConfiguredHostname(candidate) && !isLoopbackHostname(candidate) && !isOverlayHost(candidate) {
+			return candidate
+		}
+	}
+	return globalInterfaceAddress()
+}
+
+func (s *Server) validConfiguredHostname(value string) bool {
+	if !validPublicHost(value) || net.ParseIP(hostnameOnly(value)) != nil || isOverlayHost(value) {
+		return false
+	}
+	name := strings.ToLower(strings.TrimSuffix(hostnameOnly(value), "."))
+	development := s.cfg != nil && (strings.EqualFold(s.cfg.Server.Mode, "development") || strings.EqualFold(s.cfg.Server.Mode, "debug"))
+	if name == "localhost" {
+		return development
+	}
+	if !strings.Contains(name, ".") {
+		return false
+	}
+	for _, suffix := range []string{"localhost", "test", "example", "invalid", "local", "lan", "internal", "home", "localdomain", "home.arpa", "intranet", "corp", "private"} {
+		if name == suffix || strings.HasSuffix(name, "."+suffix) {
+			return development
+		}
+	}
+	if strings.HasSuffix(name, "."+publicProjectName) {
+		return development
+	}
+	suffix, icann := publicsuffix.PublicSuffix(name)
+	if !development && !icann {
+		return false
+	}
+	_, err := publicsuffix.EffectiveTLDPlusOne(name)
+	return err == nil && suffix != ""
+}
+
+func hostnameCandidates() []string {
+	hostname, _ := os.Hostname()
+	return []string{hostname, os.Getenv("HOSTNAME")}
+}
+
+func globalInterfaceAddress() string {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	for _, iface := range interfaces {
+		addresses, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, address := range addresses {
+			prefix, err := netip.ParsePrefix(address.String())
+			if err != nil {
+				continue
+			}
+			ip := prefix.Addr()
+			if ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsUnspecified() && !ip.IsMulticast() {
+				return ip.String()
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Server) allowedPublicHost(candidate string) bool {
+	domain := strings.ToLower(strings.TrimSuffix(hostnameOnly(candidate), "."))
+	configured := strings.FieldsFunc(os.Getenv("DOMAIN"), func(r rune) bool { return r == ',' })
+	if len(configured) == 0 {
+		return true
+	}
+	for _, value := range configured {
+		value = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
+		if domain == value {
+			return true
+		}
+		if wildcard := inferredWildcard(configured); wildcard != "" && strings.HasSuffix(domain, strings.TrimPrefix(wildcard, "*")) {
+			return true
+		}
+	}
+	return false
+}
+
+func inferredWildcard(domains []string) string {
+	if len(domains) < 2 {
+		return ""
+	}
+	base := ""
+	for _, value := range domains {
+		value = strings.ToLower(strings.TrimSpace(value))
+		baseDomain, err := publicsuffix.EffectiveTLDPlusOne(value)
+		if err != nil {
+			return ""
+		}
+		if base == "" {
+			base = baseDomain
+		} else if base != baseDomain {
+			return ""
+		}
+	}
+	if base == "" {
+		return ""
+	}
+	return "*." + base
+}
+
+func isOverlayHost(value string) bool {
+	value = strings.ToLower(strings.TrimSuffix(hostnameOnly(value), "."))
+	return strings.HasSuffix(value, ".onion") || strings.HasSuffix(value, ".i2p") || strings.HasSuffix(value, ".exit")
+}
+
+func isLoopbackHostname(value string) bool {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "localhost" {
+		return true
+	}
+	if parsed, err := netip.ParseAddr(value); err == nil {
+		return parsed.IsLoopback()
+	}
+	return false
+}
+
+func hostnameOnly(value string) string {
+	if host, _, err := net.SplitHostPort(value); err == nil {
+		return strings.Trim(host, "[]")
+	}
+	return strings.Trim(value, "[]")
+}
+
+func hostPort(value string) string {
+	_, port, err := net.SplitHostPort(value)
+	if err != nil {
+		return ""
+	}
+	return port
+}
+
+func hostWithoutPort(value string) string {
+	host, _, err := net.SplitHostPort(value)
+	if err == nil {
+		if strings.Contains(host, ":") {
+			return "[" + host + "]"
+		}
+		return host
+	}
+	return value
+}
+
+func forwardedPort(r *http.Request, trusted bool) string {
+	if !trusted {
+		return ""
+	}
+	for _, header := range []string{"X-Forwarded-Port", "X-Real-Port"} {
+		port := firstHeaderValue(r.Header.Get(header))
+		if n, err := strconv.Atoi(port); err == nil && n > 0 && n <= 65535 {
+			return strconv.Itoa(n)
+		}
+	}
+	return ""
+}
+
+func isDefaultURLPort(proto, port string) bool {
+	return proto == "http" && port == "80" || proto == "https" && port == "443"
 }
 
 func validPublicHost(host string) bool {
@@ -49,8 +332,24 @@ func validPublicHost(host string) bool {
 	if err != nil || u.Host != host || u.User != nil || u.Hostname() == "" {
 		return false
 	}
-	name := u.Hostname()
-	return net.ParseIP(name) != nil || publicHostname.MatchString(name)
+	if port := u.Port(); port != "" {
+		if number, err := strconv.Atoi(port); err != nil || number < 1 || number > 65535 {
+			return false
+		}
+	}
+	name := strings.TrimSuffix(u.Hostname(), ".")
+	if net.ParseIP(name) != nil {
+		return true
+	}
+	if len(name) > 253 || !publicHostname.MatchString(name) {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
@@ -63,8 +362,11 @@ func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
 	contentType := "text/plain; charset=utf-8"
 	switch r.URL.Path {
 	case "/.well-known/security.txt":
-		if reportURL := s.securityReportURL(); reportURL != "" {
-			body += "Contact: " + reportURL + "\n"
+		overlayRequest := s.isTorRequest(r) || s.isI2PRequest(r)
+		if !overlayRequest {
+			if reportURL := s.securityReportURL(); reportURL != "" {
+				body += "Contact: " + reportURL + "\n"
+			}
 		}
 		if s.contactFormEnabled() {
 			if securityID, err := s.securityID(r.Context(), time.Now().UTC()); err == nil {
@@ -77,7 +379,10 @@ func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.pgpFingerprint(r.Context()); ok {
 			body += "Encryption: " + s.buildPublicURL(r, "/.well-known/pgp-key.asc") + "\n"
 		}
-		body += "Expires: " + time.Now().UTC().AddDate(1, 0, 0).Format(time.RFC3339) + "\nPolicy: " + s.buildPublicURL(r, "/server/security/policy") + "\nPreferred-Languages: en, es, fr, de, it, ar\n"
+		body += "Expires: " + time.Now().UTC().AddDate(1, 0, 0).Format(time.RFC3339) + "\nPolicy: " + s.buildPublicURL(r, "/server/security/policy") + "\n"
+		if !overlayRequest {
+			body += "Preferred-Languages: en, es, fr, de, it, ar\n"
+		}
 	case "/.well-known/pgp-key.asc":
 		_, ok := s.pgpFingerprint(r.Context())
 		if !ok {
@@ -149,6 +454,17 @@ func (s *Server) contactFormEnabled() bool {
 }
 
 func (s *Server) publicSecurityEmail(r *http.Request) string {
+	if s.isI2PRequest(r) {
+		return ""
+	}
+	if s.isTorRequest(r) {
+		value := strings.TrimSpace(s.cfg.Server.Tor.ContactEmail)
+		address, err := mail.ParseAddress(value)
+		if value == "" || err != nil || address.Address != value {
+			return ""
+		}
+		return value
+	}
 	value := strings.TrimSpace(s.cfg.Server.Contact.Security.Email)
 	if value == "" {
 		return ""
@@ -188,7 +504,7 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 		priority   string
 	}{}
 	for _, registered := range pageRegistry {
-		if registered.Sitemap {
+		if registered.Sitemap && registered.enabled(s) {
 			pages = append(pages, struct {
 				path       string
 				changefreq string

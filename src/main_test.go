@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -33,6 +35,22 @@ func TestBackupDirectoryFailureReportsPathOwnerModeAndUser(t *testing.T) {
 	for _, want := range []string{path, "owner=", "mode=0640", "service_user=", "not a directory"} {
 		if !strings.Contains(details, want) {
 			t.Errorf("backup diagnostic %q does not contain %q", details, want)
+		}
+	}
+}
+
+func TestFormatFreeBytes(t *testing.T) {
+	for _, test := range []struct {
+		bytes uint64
+		want  string
+	}{
+		{bytes: 0, want: "0 B"},
+		{bytes: 1024, want: "1.0 KiB"},
+		{bytes: 1536, want: "1.5 KiB"},
+		{bytes: 1024 * 1024, want: "1.0 MiB"},
+	} {
+		if got := formatFreeBytes(test.bytes); got != test.want {
+			t.Errorf("formatFreeBytes(%d) = %q, want %q", test.bytes, got, test.want)
 		}
 	}
 }
@@ -64,6 +82,30 @@ func TestSecurityMaintenanceRejectsUnknownActionAndStatus(t *testing.T) {
 	}
 	if got := updateCode; got != 2 {
 		t.Fatalf("invalid update tracking ID exit code = %d, want 2", got)
+	}
+}
+
+func TestSecurityReportStatusNoticeContainsOnlyTrackingIDAndStatus(t *testing.T) {
+	plain, err := securityReportStatusNotice("sec_0123456789abcdef", "triaged", "")
+	if err != nil || plain != "Security report sec_0123456789abcdef status: triaged" {
+		t.Fatalf("plain status notice = %q, err %v", plain, err)
+	}
+	for _, forbidden := range []string{"email", "report body", "researcher_gpg"} {
+		if strings.Contains(plain, forbidden) {
+			t.Errorf("status notice includes forbidden content %q", forbidden)
+		}
+	}
+	public, private, _, _, err := security.GeneratePGPKey("Researcher <researcher@example.test>", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := securityReportStatusNotice("sec_0123456789abcdef", "triaged", string(public))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decrypted, err := security.DecryptPGPMessage(private, []byte(encrypted))
+	if err != nil || string(decrypted) != plain {
+		t.Fatalf("decrypted PGP notice = %q, err %v", decrypted, err)
 	}
 }
 
@@ -882,6 +924,9 @@ func TestConfigSetupAndPIDPaths(t *testing.T) {
 	root := t.TempDir()
 	appPaths := &paths.Paths{Config: filepath.Join(root, "config"), Data: filepath.Join(root, "data"), DBDir: filepath.Join(root, "db"), PID: filepath.Join(root, "run", "mail.pid")}
 	cfg := createDefaultConfig(appPaths)
+	if cfg.Server.I2P.Enabled || cfg.Server.I2P.SAMAddress == "" || cfg.Server.Tor.BootstrapTimeout != 180 {
+		t.Fatalf("non-container overlay defaults = tor %#v, i2p %#v", cfg.Server.Tor, cfg.Server.I2P)
+	}
 	if cfg.Server.Address != "[::]" || cfg.Server.Port < 64000 || cfg.Server.Port > 64999 || cfg.Server.Mode != "production" || cfg.Database.Name != filepath.Join(appPaths.DBDir, "server.db") || cfg.Server.Security.Reports.RetentionDays != 365 {
 		t.Fatalf("default config = %#v", cfg)
 	}
@@ -914,6 +959,18 @@ func TestConfigSetupAndPIDPaths(t *testing.T) {
 	}
 	if loaded.Server.Address != cfg.Server.Address || loaded.Server.SetupToken != cfg.Server.SetupToken || loaded.Server.Mode != cfg.Server.Mode || loaded.Database.Name != cfg.Database.Name || !slices.Equal(loaded.Server.I18n.AvailableLanguages, cfg.Server.I18n.AvailableLanguages) {
 		t.Fatalf("loaded config = %#v", loaded)
+	}
+}
+
+func TestDefaultConfigEnablesI2POnlyInApplicationContainers(t *testing.T) {
+	for _, inContainer := range []bool{false, true} {
+		cfg := createDefaultConfig(&paths.Paths{Container: inContainer})
+		if cfg.Server.I2P.Enabled != inContainer {
+			t.Errorf("I2P enabled in container=%t: got %t", inContainer, cfg.Server.I2P.Enabled)
+		}
+		if cfg.Server.I2P.SignatureType != 7 || cfg.Server.I2P.SAMAddress != "127.0.0.1:7656" {
+			t.Errorf("I2P defaults in container=%t = %#v", inContainer, cfg.Server.I2P)
+		}
 	}
 }
 
@@ -984,7 +1041,7 @@ func TestHelpAndVersionOutput(t *testing.T) {
 			t.Errorf("%s output is empty", name)
 		}
 	}
-	output := captureStdout(t, func() { displayStartupBanner(createDefaultConfig(&paths.Paths{})) })
+	output := captureStdout(t, func() { displayStartupBanner(createDefaultConfig(&paths.Paths{}), "", "") })
 	if output == "" {
 		t.Fatal("startup banner output is empty")
 	}
@@ -1122,6 +1179,8 @@ func TestParseServerArgs(t *testing.T) {
 			return o.shell == "completions" && len(o.commandArgs) == 1 && o.commandArgs[0] == "bash"
 		}},
 		{name: "bare update defaults to install", args: []string{"--update"}, check: func(o serverOptions) bool { return o.update == "yes" }},
+		{name: "enable I2P explicitly", args: []string{"--i2p"}, check: func(o serverOptions) bool { return o.i2pSet && o.i2p }},
+		{name: "disable container default I2P", args: []string{"--i2p=false"}, check: func(o serverOptions) bool { return o.i2pSet && !o.i2p }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := parseServerArgs(tc.args, io.Discard)
@@ -1136,6 +1195,16 @@ func TestParseServerArgs(t *testing.T) {
 	for _, args := range [][]string{{"--unknown"}, {"--mode", "invalid"}, {"--port", "70000"}, {"--color", "sometimes"}} {
 		if _, err := parseServerArgs(args, io.Discard); err == nil {
 			t.Errorf("parseServerArgs(%q) succeeded", args)
+		}
+	}
+	for _, args := range [][]string{{"--port", "-1"}, {"operand"}} {
+		if _, err := parseServerArgs(args, io.Discard); err == nil {
+			t.Errorf("parseServerArgs(%q) succeeded", args)
+		}
+	}
+	for _, args := range [][]string{{"--help"}, {"-h"}, {"--version"}, {"-v"}} {
+		if _, err := parseServerArgs(args, io.Discard); !errors.Is(err, flag.ErrHelp) {
+			t.Errorf("parseServerArgs(%q) error = %v, want ErrHelp", args, err)
 		}
 	}
 	if command, ok := commandHelp([]string{"--service", "--help"}, "service"); !ok || command != "service" {
@@ -1269,6 +1338,132 @@ func TestCheckHealthEndpoint(t *testing.T) {
 	}
 }
 
+func TestPrintServerStatusReportsI2PState(t *testing.T) {
+	var health statusHealth
+	health.Status = "healthy"
+	health.Mode = "production"
+	health.Features.I2P.State = "running"
+	health.Features.I2P.Provider = "i2pd"
+	health.Features.I2P.Hostname = "example.b32.i2p"
+	var output bytes.Buffer
+	printServerStatus(&output, 8080, health)
+	for _, want := range []string{"Server Status: Running", "I2P Eepsite: running (i2pd)", "Address: example.b32.i2p"} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("status output %q missing %q", output.String(), want)
+		}
+	}
+	health.Features.I2P = struct {
+		State    string `json:"state"`
+		Hostname string `json:"hostname"`
+		Provider string `json:"provider"`
+	}{State: "no_provider", Provider: "none"}
+	output.Reset()
+	printServerStatus(&output, 8080, health)
+	if !strings.Contains(output.String(), "I2P Eepsite: no_provider") {
+		t.Fatalf("no-provider status output = %q", output.String())
+	}
+}
+
+func TestStatusOverlayAddressesReadLocalFilesWithoutPublishingHealthHostname(t *testing.T) {
+	dataDir := t.TempDir()
+	torDir := filepath.Join(dataDir, "tor", "site")
+	i2pDir := filepath.Join(dataDir, "i2p", "site")
+	if err := os.MkdirAll(torDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(i2pDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	torAddress := strings.Repeat("a", 56) + ".onion"
+	i2pAddress := strings.Repeat("b", 52) + ".b32.i2p"
+	if err := os.WriteFile(filepath.Join(torDir, "hostname"), []byte(torAddress+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(i2pDir, "hostname"), []byte(i2pAddress), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var health statusHealth
+	health.Status, health.Mode = "healthy", "production"
+	health.Features.Tor.Enabled, health.Features.Tor.Running = true, true
+	health.Features.I2P.State, health.Features.I2P.Provider = "running", "i2pd"
+	health.TorLocalAddress = readStatusOverlayAddress(filepath.Join(torDir, "hostname"), ".onion")
+	health.I2PLocalAddress = readStatusOverlayAddress(filepath.Join(i2pDir, "hostname"), ".b32.i2p")
+	var output bytes.Buffer
+	printServerStatus(&output, 8080, health)
+	for _, want := range []string{torAddress, i2pAddress} {
+		if !strings.Contains(output.String(), want) {
+			t.Errorf("local status output %q missing %q", output.String(), want)
+		}
+	}
+	if health.Features.I2P.Hostname != "" {
+		t.Fatalf("local status lookup changed the health hostname to %q", health.Features.I2P.Hostname)
+	}
+}
+
+func TestStatusOverlayAddressRejectsNonPublicContents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hostname")
+	for _, value := range []string{
+		"private-key-material.b32.i2p", strings.Repeat("b", 51) + ".b32.i2p",
+		strings.Repeat("B", 52) + ".b32.i2p", strings.Repeat("a", 56) + ".onion extra",
+	} {
+		if err := os.WriteFile(path, []byte(value), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := readStatusOverlayAddress(path, ".b32.i2p"); got != "" {
+			t.Errorf("readStatusOverlayAddress(%q) = %q, want empty", value, got)
+		}
+	}
+}
+
+func TestStartupBannerIncludesOverlayAddresses(t *testing.T) {
+	t.Setenv("TERM", "xterm")
+	t.Setenv("DOMAIN", "mail.example.test")
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stdout
+	os.Stdout = write
+	displayStartupBanner(&config.Config{Server: config.ServerConfig{Mode: "development", FQDN: "ignored.example.com", Port: 8080}}, "mailabcd.onion", "mailabcd.b32.i2p")
+	_ = write.Close()
+	os.Stdout = previous
+	output, err := io.ReadAll(read)
+	_ = read.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"http://mail.example.test:8080", "Tor: http://mailabcd.onion", "I2P: http://mailabcd.b32.i2p"} {
+		if !strings.Contains(string(output), want) {
+			t.Errorf("startup banner %q missing %q", output, want)
+		}
+	}
+}
+
+func TestStartupBannerUsesHTTPSDefaultPortAndBracketsIPv6(t *testing.T) {
+	t.Setenv("TERM", "xterm")
+	t.Setenv("DOMAIN", "mail.example.com")
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := os.Stdout
+	os.Stdout = write
+	displayStartupBanner(&config.Config{Server: config.ServerConfig{FQDN: "ignored.example.com", Port: 443, SSL: config.SSLConfig{Enabled: true}}}, "", "")
+	_ = write.Close()
+	os.Stdout = previous
+	output, err := io.ReadAll(read)
+	_ = read.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(output), "https://mail.example.com") {
+		t.Fatalf("HTTPS banner = %q", output)
+	}
+	if got := formatBannerHostname("2001:db8::1"); got != "[2001:db8::1]" {
+		t.Fatalf("IPv6 banner hostname = %q", got)
+	}
+}
+
 func TestApplyEnvironmentOverrides(t *testing.T) {
 	debugFlag = false
 	t.Cleanup(func() { debugFlag = false })
@@ -1342,6 +1537,30 @@ func TestSMTPFactsPreferDomainOverride(t *testing.T) {
 	}
 }
 
+func TestIsPublicGlobalIPv6(t *testing.T) {
+	tests := []struct {
+		address string
+		want    bool
+	}{
+		{address: "2606:4700:4700::1111", want: true},
+		{address: "fd00::1"},
+		{address: "fe80::1"},
+		{address: "::1"},
+		{address: "2001:db8::1"},
+		{address: "ff02::1"},
+		{address: "::ffff:192.0.2.1"},
+	}
+	for _, test := range tests {
+		address, err := netip.ParseAddr(test.address)
+		if err != nil {
+			t.Fatalf("ParseAddr(%q): %v", test.address, err)
+		}
+		if got := isPublicGlobalIPv6(address); got != test.want {
+			t.Errorf("isPublicGlobalIPv6(%q) = %t, want %t", test.address, got, test.want)
+		}
+	}
+}
+
 func TestParseLinuxDefaultGateway(t *testing.T) {
 	routes := "Iface Destination Gateway Flags RefCnt Use Metric Mask\n" +
 		"eth0 00000000 0102A8C0 0003 0 0 100 00000000\n" +
@@ -1351,5 +1570,14 @@ func TestParseLinuxDefaultGateway(t *testing.T) {
 	}
 	if got := parseLinuxDefaultGateway("Iface Destination Gateway Flags\neth0 00000001 0102A8C0 0003\n"); got != "" {
 		t.Fatalf("non-default route yielded gateway %q", got)
+	}
+}
+
+func TestShutdownNotificationReason(t *testing.T) {
+	if got := shutdownNotificationReason(false); got != "signal" {
+		t.Fatalf("signal shutdown reason = %q, want signal", got)
+	}
+	if got := shutdownNotificationReason(true); got != "update restart" {
+		t.Fatalf("update shutdown reason = %q, want update restart", got)
 	}
 }

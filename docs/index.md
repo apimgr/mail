@@ -51,9 +51,13 @@ The information routes return server-rendered HTML. The `/server/healthz`
 route negotiates HTML, JSON, or plain text based on the request's `Accept`
 header and client type. Health responses contain public project/build/runtime
 metadata, feature states, cached checks, persisted aggregate request counters,
-and in-flight request counts. Health does not probe mail daemons. Tor is
-managed when a Tor binary is available; I2P and GeoIP providers are not
-implemented, so health is not a production readiness signal.
+and in-flight request counts. Health does not probe mail daemons. Tor starts an
+isolated hidden-service process when the `tor` binary is available. I2P is
+enabled by default in an application container and starts a dedicated `i2pd`
+process when available, with a configured SAM bridge as fallback. Overlay
+health reports startup and bootstrap state; network bootstrap may take several
+minutes. GeoIP providers are not implemented; health is not a production
+readiness signal.
 Mail management pages, Unix mail-account management, live MTA synchronization,
 component configuration, delivery/spam statistics, and log routes remain
 incomplete. Postfix queue operations require the server process to have the

@@ -23,6 +23,20 @@ type preferenceState struct {
 	ConsentRequired bool              `json:"consent_required,omitempty"`
 }
 
+type preferenceValues struct {
+	Theme string            `json:"theme"`
+	Lang  string            `json:"lang"`
+	Prefs map[string]string `json:"prefs"`
+}
+
+type preferenceExport struct {
+	Theme string            `json:"theme"`
+	Lang  string            `json:"lang"`
+	Prefs map[string]string `json:"prefs"`
+	URL   string            `json:"url"`
+	Code  string            `json:"code"`
+}
+
 func (s *Server) preferenceSnapshot(r *http.Request) preferenceState {
 	theme, lang := "dark", s.pages.catalog.MatchAcceptLanguage(r.Header.Get("Accept-Language"))
 	if c, e := r.Cookie("theme"); e == nil && hasPreferencesConsent(r) && (c.Value == "dark" || c.Value == "light" || c.Value == "auto") {
@@ -39,10 +53,10 @@ func (s *Server) handlePreferencesSyncPage(w http.ResponseWriter, r *http.Reques
 	state := s.preferenceSnapshot(r)
 	query := url.Values{"theme": {state.Theme}, "lang": {state.Lang}}.Encode()
 	code := base64.RawURLEncoding.EncodeToString([]byte(query))
-	state.URL = s.buildPublicURL(r, "/server/preferences/sync/import?"+query)
+	state.URL = s.preferencesSyncURL(r, query)
 	state.Code = code
 	if wantsJSON(r) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": state})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": preferenceExport{Theme: state.Theme, Lang: state.Lang, Prefs: state.Prefs, URL: state.URL, Code: state.Code}})
 		return
 	}
 	if wantsText(r) {
@@ -80,7 +94,7 @@ func (s *Server) handlePreferencesSyncPost(w http.ResponseWriter, r *http.Reques
 		target = addQueryFlag(target, "consent_required", "1")
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	redirectPreferencesSeeOther(w, target)
 }
 
 func (s *Server) handlePreferencesSyncImport(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +113,12 @@ func (s *Server) handlePreferencesSyncImport(w http.ResponseWriter, r *http.Requ
 		target = addQueryFlag(target, "consent_required", "1")
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	redirectPreferencesSeeOther(w, target)
+}
+
+func redirectPreferencesSeeOther(w http.ResponseWriter, target string) {
+	w.Header().Set("Location", target)
+	w.WriteHeader(http.StatusSeeOther)
 }
 
 func (s *Server) applyPreferenceValues(w http.ResponseWriter, r *http.Request, values url.Values) preferenceState {
@@ -221,16 +240,29 @@ func isPreferenceControl(key string) bool {
 
 func (s *Server) handlePreferencesAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": s.preferenceSnapshot(r)})
+	state := s.preferenceSnapshot(r)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": preferenceValues{Theme: state.Theme, Lang: state.Lang, Prefs: state.Prefs}})
 }
 
 func (s *Server) handlePreferencesSyncAPI(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	state := s.preferenceSnapshot(r)
 	query := url.Values{"theme": {state.Theme}, "lang": {state.Lang}}.Encode()
-	state.URL = s.buildPublicURL(r, "/server/preferences/sync/import?"+query)
+	state.URL = s.preferencesSyncURL(r, query)
 	state.Code = base64.RawURLEncoding.EncodeToString([]byte(query))
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": state})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": preferenceExport{Theme: state.Theme, Lang: state.Lang, Prefs: state.Prefs, URL: state.URL, Code: state.Code}})
+}
+
+func (s *Server) preferencesSyncURL(r *http.Request, query string) string {
+	path := "/server/preferences/sync/import?" + query
+	return preferenceExportURL(s.buildPublicURL(r, path), s.requestBasePath(r), query)
+}
+
+func preferenceExportURL(absoluteURL, basePath, query string) string {
+	if absoluteURL != "" {
+		return absoluteURL
+	}
+	return prefixURLPath(basePath, "/server/preferences/sync/import?"+query)
 }
 
 func (s *Server) handlePreferencesSyncImportAPI(w http.ResponseWriter, r *http.Request) {

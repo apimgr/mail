@@ -7,30 +7,40 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/mail"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	commonsecurity "github.com/apimgr/mail/src/common/security"
 	"github.com/apimgr/mail/src/database"
+	"github.com/apimgr/mail/src/email"
 	"github.com/apimgr/mail/src/logger"
 	"github.com/go-chi/chi/v5"
 )
 
 const securityIDWindow = int64(48 * time.Hour / time.Second)
+
+const maxResearcherPGPKeyBytes = 16 << 10
+
+const maxSecurityTokenBytes = 32 << 10
 
 type securityReportRequest struct {
 	Step             string `json:"step"`
@@ -178,9 +188,62 @@ func securityToken(secret []byte, token signedSecurityToken) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
+func issueContactFormToken(secret []byte, now time.Time) (string, error) {
+	nonce, err := randomHex(16)
+	if err != nil {
+		return "", err
+	}
+	issuedAt := strconv.FormatInt(now.UTC().Unix(), 10)
+	message := "contact-form|" + issuedAt + "|" + nonce
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte(message))
+	return issuedAt + "." + nonce + "." + hex.EncodeToString(mac.Sum(nil)), nil
+}
+
+func (s *Server) consumeContactFormToken(secret []byte, raw string, now time.Time, minFill, maxAge time.Duration) error {
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 || len(raw) > 128 || len(parts[1]) != 32 || len(parts[2]) != sha256.Size*2 {
+		return errors.New("invalid contact form token")
+	}
+	issuedAt, err := strconv.ParseInt(parts[0], 10, 64)
+	nonce, nonceErr := hex.DecodeString(parts[1])
+	if err != nil || issuedAt <= 0 || strconv.FormatInt(issuedAt, 10) != parts[0] || nonceErr != nil || len(nonce) != 16 {
+		return errors.New("invalid contact form token")
+	}
+	signature, err := hex.DecodeString(parts[2])
+	if err != nil {
+		return errors.New("invalid contact form token")
+	}
+	mac := hmac.New(sha256.New, secret)
+	_, _ = mac.Write([]byte("contact-form|" + parts[0] + "|" + parts[1]))
+	if !hmac.Equal(signature, mac.Sum(nil)) {
+		return errors.New("invalid contact form token")
+	}
+	issued := time.Unix(issuedAt, 0).UTC()
+	age := now.UTC().Sub(issued)
+	if age < minFill || age > maxAge {
+		return errors.New("invalid contact form token age")
+	}
+	s.contactFormMu.Lock()
+	defer s.contactFormMu.Unlock()
+	if s.contactFormNonces == nil {
+		s.contactFormNonces = make(map[string]int64)
+	}
+	for nonce, expiry := range s.contactFormNonces {
+		if expiry <= now.UTC().Unix() {
+			delete(s.contactFormNonces, nonce)
+		}
+	}
+	if _, exists := s.contactFormNonces[parts[1]]; exists || len(s.contactFormNonces) >= 50_000 {
+		return errors.New("contact form token replay or capacity exceeded")
+	}
+	s.contactFormNonces[parts[1]] = issued.Add(maxAge).Unix()
+	return nil
+}
+
 func parseSecurityToken(secret []byte, raw, purpose string, now time.Time) (signedSecurityToken, error) {
 	parts := strings.Split(raw, ".")
-	if len(parts) != 2 || len(raw) > 16384 {
+	if len(parts) != 2 || len(raw) > maxSecurityTokenBytes {
 		return signedSecurityToken{}, errors.New("invalid signed token")
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(parts[0])
@@ -232,14 +295,47 @@ func (s *Server) handleSecurityContactAPI(w http.ResponseWriter, r *http.Request
 	}
 	now := time.Now().UTC()
 	if request.Step == "" || request.Step == "submit" {
-		s.submitSecurityReport(w, r, request, secret, now)
+		response := httptest.NewRecorder()
+		s.submitSecurityReport(response, r, request, secret, now)
+		s.writeContactAPIResponse(w, r, response, secret, now)
 		return
 	}
 	if request.Step == "confirm" {
-		s.confirmSecurityReport(w, r, request, secret, now)
+		response := httptest.NewRecorder()
+		s.confirmSecurityReport(response, r, request, secret, now)
+		s.writeContactAPIResponse(w, r, response, secret, now)
 		return
 	}
-	writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "field": "step"})
+	response := httptest.NewRecorder()
+	writeJSON(response, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "field": "step"})
+	s.writeContactAPIResponse(w, r, response, secret, now)
+}
+
+func (s *Server) writeContactAPIResponse(w http.ResponseWriter, r *http.Request, response *httptest.ResponseRecorder, secret []byte, now time.Time) {
+	var result map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "INTERNAL_ERROR"})
+		return
+	}
+	formToken, err := issueContactFormToken(secret, now)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "INTERNAL_ERROR"})
+		return
+	}
+	data, ok := result["data"].(map[string]any)
+	if !ok {
+		data = make(map[string]any)
+		result["data"] = data
+	}
+	data["form_token"] = formToken
+	if response.Code >= http.StatusBadRequest {
+		captchaID, question, captchaErr := s.issueSecurityCaptcha(r.Context(), now)
+		if captchaErr == nil {
+			data["captcha"] = map[string]string{"provider": "simple", "captcha_id": captchaID, "question": question}
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, response.Code, result)
 }
 
 func (s *Server) renderSecurityContactForm(w http.ResponseWriter, r *http.Request, securityID, errorKey string) {
@@ -254,12 +350,7 @@ func (s *Server) renderSecurityContactForm(w http.ResponseWriter, r *http.Reques
 		s.renderPage(w, r, http.StatusServiceUnavailable, pageContent{TitleKey: "page.contact.title", DescriptionKey: "page.contact.lead", NoIndex: true, ContactNotice: "contact.unavailable"})
 		return
 	}
-	nonce, err := randomHex(16)
-	if err != nil {
-		s.renderPage(w, r, http.StatusInternalServerError, pageContent{TitleKey: "page.contact.title", DescriptionKey: "page.contact.lead", NoIndex: true, ContactNotice: "contact.unavailable"})
-		return
-	}
-	token, err := securityToken(secret, signedSecurityToken{Purpose: "contact-form", Nonce: nonce, ExpiresAt: now.Add(30 * time.Minute).Unix()})
+	token, err := issueContactFormToken(secret, now)
 	if err != nil {
 		s.renderPage(w, r, http.StatusInternalServerError, pageContent{TitleKey: "page.contact.title", DescriptionKey: "page.contact.lead", NoIndex: true, ContactNotice: "contact.unavailable"})
 		return
@@ -367,12 +458,7 @@ func (s *Server) handleSecurityContactDescriptor(w http.ResponseWriter, r *http.
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "UNAVAILABLE"})
 		return
 	}
-	nonce, err := randomHex(16)
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "INTERNAL_ERROR"})
-		return
-	}
-	formToken, err := securityToken(secret, signedSecurityToken{Purpose: "contact-form", Nonce: nonce, ExpiresAt: now.Add(30 * time.Minute).Unix()})
+	formToken, err := issueContactFormToken(secret, now)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": "INTERNAL_ERROR"})
 		return
@@ -473,7 +559,7 @@ func (s *Server) submitSecurityReport(w http.ResponseWriter, r *http.Request, re
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "field": "security_id"})
 		return
 	}
-	if _, err := parseSecurityToken(secret, request.FormToken, "contact-form", now); err != nil {
+	if err := s.consumeContactFormToken(secret, request.FormToken, now, 3*time.Second, 12*time.Hour); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "field": "form_token"})
 		return
 	}
@@ -485,6 +571,14 @@ func (s *Server) submitSecurityReport(w http.ResponseWriter, r *http.Request, re
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "field": err.Error()})
 		return
+	}
+	if report.ResearcherGPG != "" {
+		publicKey, keyErr := resolveResearcherPGPKey(r.Context(), report.ResearcherGPG)
+		if keyErr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "field": "researcher_gpg"})
+			return
+		}
+		report.ResearcherGPG = string(publicKey)
 	}
 	nonce, err := randomHex(16)
 	if err != nil {
@@ -502,6 +596,123 @@ func (s *Server) submitSecurityReport(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "data": map[string]any{"step": "review", "review_token": token, "summary": report.Summary, "component": report.Component, "severity": report.Severity, "reported_url": report.ReportedURL}})
+}
+
+func resolveResearcherPGPKey(ctx context.Context, submitted string) ([]byte, error) {
+	return resolveResearcherPGPKeyWithClient(ctx, submitted, newResearcherPGPHTTPClient())
+}
+
+func resolveResearcherPGPKeyWithClient(ctx context.Context, submitted string, client *http.Client) ([]byte, error) {
+	value := strings.TrimSpace(submitted)
+	if value == "" {
+		return nil, nil
+	}
+	var key []byte
+	if strings.HasPrefix(strings.ToLower(value), "https://") {
+		parsed, err := url.Parse(value)
+		if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" {
+			return nil, errors.New("invalid researcher PGP key URL")
+		}
+		hostname := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
+		if hostname == "localhost" || strings.HasSuffix(hostname, ".localhost") || strings.HasSuffix(hostname, ".local") || strings.HasSuffix(hostname, ".internal") || strings.HasSuffix(hostname, ".test") || strings.HasSuffix(hostname, ".invalid") {
+			return nil, errors.New("researcher PGP key host is not public")
+		}
+		port := parsed.Port()
+		if port != "" {
+			portValue, err := strconv.Atoi(port)
+			if err != nil || portValue < 1 || portValue > 65535 {
+				return nil, errors.New("invalid researcher PGP key URL port")
+			}
+		}
+		if client == nil {
+			return nil, errors.New("researcher PGP key client is unavailable")
+		}
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+		if err != nil {
+			return nil, errors.New("invalid researcher PGP key URL")
+		}
+		request.Header.Set("Accept", "application/pgp-keys, application/octet-stream, text/plain;q=0.9")
+		request.Header.Set("User-Agent", "mail-security-contact")
+		response, err := client.Do(request)
+		if err != nil {
+			return nil, errors.New("researcher PGP key could not be fetched")
+		}
+		defer func() { _ = response.Body.Close() }()
+		if response.StatusCode != http.StatusOK {
+			return nil, errors.New("researcher PGP key fetch failed")
+		}
+		key, err = io.ReadAll(io.LimitReader(response.Body, maxResearcherPGPKeyBytes+1))
+		if err != nil || len(key) > maxResearcherPGPKeyBytes {
+			return nil, errors.New("researcher PGP key response is invalid")
+		}
+	} else {
+		key = []byte(value)
+	}
+	key = bytes.TrimSpace(key)
+	if _, err := commonsecurity.PGPFingerprint(key); err != nil {
+		return nil, errors.New("researcher PGP key is invalid")
+	}
+	return append([]byte(nil), key...), nil
+}
+
+func newResearcherPGPHTTPClient() *http.Client {
+	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
+	transport := &http.Transport{
+		Proxy:           nil,
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, errors.New("invalid researcher PGP key host")
+			}
+			ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			if err != nil || len(ips) == 0 {
+				return nil, errors.New("researcher PGP key host could not be resolved")
+			}
+			for _, ip := range ips {
+				if !safeResearcherPGPFetchIP(ip) {
+					return nil, errors.New("researcher PGP key host is not public")
+				}
+			}
+			var dialErr error
+			for _, ip := range ips {
+				connection, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+				if err == nil {
+					return connection, nil
+				}
+				dialErr = err
+			}
+			return nil, dialErr
+		},
+	}
+	return &http.Client{
+		Transport: transport,
+		Timeout:   10 * time.Second,
+		CheckRedirect: func(request *http.Request, via []*http.Request) error {
+			if len(via) >= 3 || !strings.EqualFold(request.URL.Scheme, "https") || request.URL.User != nil {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
+	}
+}
+
+func safeResearcherPGPFetchIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsValid() || !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return false
+	}
+	for _, prefix := range []netip.Prefix{
+		netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("192.0.0.0/24"),
+		netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("198.18.0.0/15"),
+		netip.MustParsePrefix("198.51.100.0/24"), netip.MustParsePrefix("203.0.113.0/24"),
+		netip.MustParsePrefix("240.0.0.0/4"), netip.MustParsePrefix("2001:db8::/32"),
+	} {
+		if prefix.Contains(ip) {
+			return false
+		}
+	}
+	return true
 }
 
 func validateSecurityReport(request securityReportRequest, r *http.Request, now time.Time) (securityReportPayload, error) {
@@ -671,8 +882,8 @@ func (s *Server) confirmSecurityReport(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	unlockPGP := commonsecurity.WithPGPKeyReadLock()
-	defer unlockPGP()
 	bodyEncrypted, bodyAlgorithm, pgpFingerprint, err := s.encryptSecurityReportBody(body)
+	unlockPGP()
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "ENCRYPTION_UNAVAILABLE"})
 		return
@@ -723,8 +934,11 @@ func (s *Server) confirmSecurityReport(w http.ResponseWriter, r *http.Request, r
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "STORAGE_UNAVAILABLE"})
 		return
 	}
-	acknowledged := s.sendSecurityAcknowledgement(r.Context(), r, trackingID, statusToken, report)
-	logger.Security(fmt.Sprintf("security.report_received tracking_id=%s notified=false severity=%s component=%q", trackingID, report.Severity, cleanLogValue(report.Component, 100)), s.requestIP(r))
+	notificationCtx, cancelNotifications := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancelNotifications()
+	notified := s.sendSecurityMaintainerNotification(notificationCtx, trackingID, report, bodyEncrypted, bodyAlgorithm)
+	acknowledged := s.sendSecurityAcknowledgement(notificationCtx, r, trackingID, statusToken, report)
+	logger.Security(fmt.Sprintf("security.report_received tracking_id=%s notified=%t severity=%s component=%q", trackingID, notified, report.Severity, cleanLogValue(report.Component, 100)), s.requestIP(r))
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "data": map[string]string{"tracking_id": trackingID}, "message": securityReportConfirmationMessage(trackingID, acknowledged)})
 }
 
@@ -756,22 +970,82 @@ func (s *Server) encryptSecurityReportBody(body []byte) ([]byte, string, string,
 	return []byte(encrypted), "aes-256-gcm", "", nil
 }
 
-// sendSecurityAcknowledgement sends only the researcher's one-shot status link.
-// It never sends report content and does not indicate maintainer notification.
-func (s *Server) sendSecurityAcknowledgement(ctx context.Context, r *http.Request, trackingID, statusToken string, report securityReportPayload) bool {
+func (s *Server) securityMaintainerRecipient() (string, bool) {
+	securityRecipient := strings.TrimSpace(s.cfg.Server.Contact.Security.Email)
+	if securityRecipient != "" {
+		securityRecipient = strings.ReplaceAll(securityRecipient, "{fqdn}", strings.TrimSpace(s.cfg.Server.FQDN))
+		address, err := mail.ParseAddress(securityRecipient)
+		if err != nil || address.Address != securityRecipient {
+			return "", false
+		}
+		return securityRecipient, true
+	}
+	adminRecipient := strings.TrimSpace(s.cfg.Server.Contact.Admin.Email)
+	address, err := mail.ParseAddress(adminRecipient)
+	if err != nil || address.Address != adminRecipient {
+		return "", false
+	}
+	return adminRecipient, false
+}
+
+func (s *Server) sendSecurityMaintainerNotification(ctx context.Context, trackingID string, report securityReportPayload, encryptedBody []byte, algorithm string) bool {
 	if s.mailer == nil {
 		return false
 	}
-	statusURL := s.buildPublicURL(r, "/server/security/report/"+trackingID+"?token="+url.QueryEscape(statusToken))
-	if shouldSendSecurityReceipt(report) {
-		if err := s.mailer.Send(ctx, "security_report_received", report.Email, map[string]string{
-			"tracking_id": trackingID,
-			"status_url":  statusURL,
-		}); err == nil {
-			return true
-		}
+	recipient, explicitSecurityRecipient := s.securityMaintainerRecipient()
+	if recipient == "" {
+		return false
 	}
-	return false
+	notice := ""
+	encryptionWarning := ""
+	var attachments []email.Attachment
+	if explicitSecurityRecipient {
+		switch algorithm {
+		case "pgp":
+			notice = string(encryptedBody)
+		case "aes-256-gcm":
+			notice = fmt.Sprintf("A security report was received.\nTracking ID: %s\nSeverity: %s", trackingID, report.Severity)
+			encryptionWarning = "The attached report is encrypted with the configured server.security.encryption_key using AES-256-GCM. Keep the attachment confidential and decrypt it only in a trusted environment."
+			attachments = []email.Attachment{{Filename: trackingID + ".enc", ContentType: "application/octet-stream", Data: encryptedBody}}
+		default:
+			return false
+		}
+	} else {
+		component := cleanLogValue(report.Component, 100)
+		notice = fmt.Sprintf("A security report was received.\nTracking ID: %s\nSeverity: %s\nComponent: %s\nRead it with: mail --maintenance security export %s", trackingID, report.Severity, component, trackingID)
+	}
+	if err := s.mailer.SendWithAttachments(ctx, "security_report_maintainer", recipient, map[string]string{
+		"notice": notice, "encryption_warning": encryptionWarning,
+	}, attachments); err != nil {
+		return false
+	}
+	return true
+}
+
+// sendSecurityAcknowledgement sends only the researcher's one-shot status link.
+// It never sends report content and does not indicate maintainer notification.
+func (s *Server) sendSecurityAcknowledgement(ctx context.Context, r *http.Request, trackingID, statusToken string, report securityReportPayload) bool {
+	if s.mailer == nil || !shouldSendSecurityReceipt(report) {
+		return false
+	}
+	statusURL := s.buildPublicURL(r, "/server/security/report/"+trackingID+"?token="+url.QueryEscape(statusToken))
+	templateName, values, err := securityAcknowledgementMessage(trackingID, statusURL, report.ResearcherGPG)
+	if err != nil {
+		return false
+	}
+	return s.mailer.Send(ctx, templateName, report.Email, values) == nil
+}
+
+func securityAcknowledgementMessage(trackingID, statusURL, researcherPublicKey string) (string, map[string]string, error) {
+	if strings.TrimSpace(researcherPublicKey) == "" {
+		return "security_report_received", map[string]string{"tracking_id": trackingID, "status_url": statusURL}, nil
+	}
+	notice := "We received your security report.\n\nTracking ID: " + trackingID + "\nStatus: " + statusURL
+	encrypted, err := commonsecurity.EncryptPGPMessage([]byte(researcherPublicKey), []byte(notice))
+	if err != nil {
+		return "", nil, err
+	}
+	return "security_report_received_pgp", map[string]string{"notice": string(encrypted)}, nil
 }
 
 func securityReportConfirmationMessage(trackingID string, acknowledged bool) string {
@@ -783,7 +1057,7 @@ func securityReportConfirmationMessage(trackingID string, acknowledged bool) str
 }
 
 func shouldSendSecurityReceipt(report securityReportPayload) bool {
-	return report.Email != "" && report.ResearcherGPG == ""
+	return strings.TrimSpace(report.Email) != ""
 }
 
 func (request securityReportRequest) WebsiteEmptyForConfirm() bool { return request.Website == "" }

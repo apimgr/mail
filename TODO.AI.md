@@ -49,9 +49,11 @@ its implementation is complete and committed.
   URL; startup now creates the declared mail tables and applies mail schema
   updates idempotently. Remote table/index name mapping and live-server
   verification are still outstanding. SQLite applies the required busy
-  timeout, WAL, synchronous and foreign-key pragmas, and idempotently adds the previous-window rate-limit counter. The full
-  read/write store split, migration strategy, retry/backup behavior and mail
-  models remain incomplete.
+  timeout, WAL, synchronous and foreign-key pragmas, idempotently adds the
+  previous-window rate-limit counter, creates persistent `server_state`, and
+  migrates legacy rate-limit keys to installation-secret HMAC digests. The
+  full read/write store split, migration strategy, retry/backup behavior and
+  mail models remain incomplete.
 - [ ] Implement the API token model, authorization, audit/security logging,
   rate limits, and middleware required by AI.md PART 11. This includes the
   owner and linked-token lifecycle, `/server/preferences/tokens` page, API
@@ -67,10 +69,12 @@ its implementation is complete and committed.
   API. The API/MCP bearer authorization model for other resources remains
   incomplete. Linked-token scopes now persist through the database and token
   API, and route middleware enforces read, read-write, or global scope.
-  Global read/write/health/burst limits
-  now use per-token buckets for valid Bearer credentials and per-IP buckets
-  otherwise; failed-authentication lockout is enforced per IP. Strict token
-  action limits still need per-owner buckets and external-cache integration.
+  Global read/write/health/burst limits now use per-token buckets for valid
+  Bearer credentials and per-IP buckets otherwise; persisted bucket keys are
+  HMAC-SHA-256 digests scoped by endpoint class, and legacy identity-bearing
+  keys are rekeyed at startup. Failed-authentication lockout is enforced per
+  IP. Strict token action limits now use per-owner buckets for authenticated
+  owner tokens and cookies. External-cache integration remains incomplete.
   Valid owner-token resolution now updates both `api_tokens.last_used_at` and
   `owners.last_seen_at` transactionally.
   Legacy token rows receive UUIDv7 public identifiers without losing their
@@ -104,7 +108,9 @@ its implementation is complete and committed.
   remaining mode flag parsing, runtime redaction review, and end-to-end
   diagnostics coverage are incomplete.
 - [ ] Complete the public guest-token and cookie-consent flows from AI.md
-  PARTS 8, 12, and 16. CSRF forms, consent banner/state, CCPA controls,
+  PARTS 8, 12, and 16. CSRF settings, hidden form tokens, validated-token
+  render context, Bearer/WebSocket/exempt-path bypasses, and failure logging
+  now follow the frontend contract. Consent banner/state, CCPA controls,
   consent-gated theme/language writes, reset and initial preference-sync
   routes now exist. Owner and linked-token management, scope selection,
   restore, reveal, rotation, and revocation are available on the
@@ -121,9 +127,14 @@ its implementation is complete and committed.
   from `BuildEpoch`; focused tests and the rebuilt production image confirm
   those fields match `--version`. Privacy, DPO, and disclosure
   policy JSON mirrors are present; help also has a Markdown mirror and a
-  registered-page list. Runtime metadata still lacks
-  branding values, Tor/I2P/GeoIP providers, cache-provider and disk-capacity
-  probes. A shared registry now mounts current API routes and generates
+  registered-page list. Health now reads the project title, tagline, and
+  description from `server.branding`, and reports the required cache fallback
+  field. External-cache fallback and GeoIP provider/dataset checks remain
+  incomplete. Database, disk, and scheduler are already core checks. I2P
+  provider state is already reported; Tor lifecycle state now maps separately
+  from the four-word public status, and Tor has no provider field in the current
+  health contract. A shared registry now mounts
+  current API routes and generates
   OpenAPI JSON at `/api/v1/server/swagger` and `/api/swagger`; its schemas and
   metadata remain incomplete. GraphQL now has an operator-authenticated, query-only endpoint, bounded query depth/size, and a vendored themed GraphiQL page; its schema still omits public server reads and future mail routes, and GraphQL type/field descriptions are not translated. Current public checks confirm configured directory presence and
   scheduler state; a separate operator-only mail health route reports
@@ -196,10 +207,23 @@ its implementation is complete and committed.
   privacy, terms, header and footer support localized safe rendering, but config
   validation, hot reload and warning/default behavior are incomplete), and
   the complete security-report flow remains incomplete.
-  Reverse-proxy baseurl detection and prefixing are not yet implemented for
-  routes, forms, assets, and server-rendered links.
-  The contact form and status lookup exist; its enabled switch now gates GET,
-  POST, API discovery, and advertised URLs. The security API and security.txt
+  Trusted-proxy baseurl detection and prefixing are implemented for incoming
+  routes, redirects, assets, manifest/service-worker URLs, server-rendered links,
+  and generated public URLs, with regression coverage for trusted and untrusted
+  proxy headers. Remaining reverse-proxy work is limited to the other URL-variable
+  consumers and any uncovered route families; verify those against PART 12 before
+  marking the proxy requirement complete.
+  The contact chooser now shows the required abuse/DMCA/privacy choices and the
+  two informational sections, publishes only the configured abuse or general
+  address, and keeps admin contact private. The chooser works without form
+  controls or JavaScript. Type-specific abuse/DMCA/privacy forms, their common
+  submission validation and delivery, and the contact API mirror remain
+  incomplete. Security form tokens now use the AI.md timestamp/nonce/HMAC format,
+  enforce the default three-second minimum and twelve-hour maximum fill time,
+  and reject replays with a bounded per-process nonce set. The rest of the
+  contact anti-spam layers and fresh-token API error responses remain incomplete.
+  The security report form and status lookup exist; its enabled
+  switch now gates GET, POST, API discovery, and advertised URLs. The security API and security.txt
   expose only configured public channels, expiry, and a validated PGP v4
   fingerprint/key URL; `/server/security` renders those channels and links.
   Nonsecurity contact workflows and broader security-role transports remain
@@ -227,8 +251,11 @@ its implementation is complete and committed.
   remaining disclosure requirements are complete.
   The shared page registry covers the current server-rendered GET routes and
   drives sub-page routes, hub/footer links, the help API list, and sitemap
-  inclusion. Feature-enabled predicates now control route registration and
-  sitemap inclusion; full registry-driven conformance coverage remains.
+  inclusion. Feature-enabled predicates control route registration and sitemap
+  inclusion. `TestRegisteredPageHTMLConformance` renders each enabled registry
+  page and 404 page and checks the shared-shell, accessibility, control, and
+  internal-link requirements; expand it where PART 16 has requirements not yet
+  asserted by the current test.
   State-changing web routes are action routes and do not
   belong in the page registry; privileged mail operations are API/CLI-only
   because this API project has no browser credential. The API registry covers
@@ -251,7 +278,9 @@ its implementation is complete and committed.
   duplicate attributes, scripts, styles, tables, and internal route links. The
   header theme form now appears on Preferences and labels its next mode, but the
   full registry-driven test matrix and complete SEO/middleware integration
-  remain.
+  remain. The template-level behavior has been tested across the current page
+  registry; full exact PART 16 route/SEO and middleware assertions remain to be
+  reconciled requirement by requirement.
 - [ ] Complete embedded locales with exact key parity validation, CLDR plural
   handling, localized formats, and full accessibility coverage from PART 30.
   The shared registry and embed loader now verify all six locale files and key
@@ -334,9 +363,9 @@ its implementation is complete and committed.
   and Docker runs for `b7d7000b029d` succeeded; provider release workflows and
   branch-protection verification remain.
 - [ ] Expand the unit, integration, browser, and cross-platform coverage
-  required by AI.md PART 28. The latest wrapped `make test` gate passed with 60.2%
-  statement coverage; the Docker server/client smoke suite and all-platform
-  `make build` also passed. Incus and browser E2E coverage and tests for
+  required by AI.md PART 28. The latest wrapped `make test` gate passed with 60.1%
+  statement coverage; the Docker server/client smoke suite now sets a reserved
+  test `DOMAIN` and passed. Incus and browser E2E coverage and tests for
   complete product behavior are missing. Production and development image
   builds and all three Compose config checks pass. The production image's
   required runtime-tool check passes; the required Tor and application-container

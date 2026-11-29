@@ -186,6 +186,18 @@ func (db *DB) GetEncryptedSecurityReport(ctx context.Context, trackingID string)
 	return report, nil
 }
 
+// GetEncryptedSecurityReportContact returns only the encrypted researcher contact payload.
+func (db *DB) GetEncryptedSecurityReportContact(ctx context.Context, trackingID string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var contact []byte
+	err := db.ServerReadDB.QueryRowContext(ctx, `SELECT contact_enc FROM security_reports WHERE tracking_id = ?`, trackingID).Scan(&contact)
+	if err != nil {
+		return nil, fmt.Errorf("get encrypted security report contact: %w", err)
+	}
+	return contact, nil
+}
+
 // UpdateSecurityReport applies forward-only triage changes and publishes an
 // opted-in credit atomically when a report is disclosed.
 func (db *DB) UpdateSecurityReport(ctx context.Context, trackingID string, update SecurityReportUpdate, now time.Time) (string, error) {

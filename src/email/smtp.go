@@ -189,6 +189,11 @@ func (m *Mailer) DetectSMTP(ctx context.Context, facts SMTPFacts) (Config, error
 
 // Send renders one template and sends one message to one recipient.
 func (m *Mailer) Send(ctx context.Context, templateName, recipient string, values map[string]string) error {
+	return m.SendWithAttachments(ctx, templateName, recipient, values, nil)
+}
+
+// SendWithAttachments renders one template and sends it with validated attachments.
+func (m *Mailer) SendWithAttachments(ctx context.Context, templateName, recipient string, values map[string]string, attachments []Attachment) error {
 	m.mu.RLock()
 	cfg := m.cfg
 	enabled := m.enabled
@@ -224,7 +229,7 @@ func (m *Mailer) Send(ctx context.Context, templateName, recipient string, value
 	message, envelopeFrom, err := BuildMessage(Message{
 		FromName: fromName, From: fromEmail, To: recipient, ReplyTo: cfg.ReplyTo,
 		Subject: rendered.Subject, Text: rendered.Text, HTML: rendered.HTML,
-		FQDN: cfg.FQDN, Date: time.Now(),
+		FQDN: cfg.FQDN, Date: time.Now(), Attachments: attachments,
 	})
 	if err != nil {
 		return err

@@ -1,5 +1,12 @@
 "use strict";
 
+const baseURLMeta = document.querySelector('meta[name="app-baseurl"]');
+const APP_BASEURL = baseURLMeta ? baseURLMeta.content : "";
+function appPath(value) {
+  if (!APP_BASEURL || value === APP_BASEURL || value.startsWith(APP_BASEURL + "/")) return value;
+  return APP_BASEURL + (value.startsWith("/") ? value : "/" + value);
+}
+
 const OFFLINE_DEFAULTS = {
   lang: "en",
   dir: "ltr",
@@ -25,7 +32,7 @@ window.OFFLINE_STRINGS = OFFLINE_STRINGS;
 
 if ("caches" in window) {
   caches.open("mail-offline-strings")
-    .then((cache) => cache.put("/offline-strings.json", new Response(JSON.stringify(OFFLINE_STRINGS), {
+    .then((cache) => cache.put(appPath("/offline-strings.json"), new Response(JSON.stringify(OFFLINE_STRINGS), {
       headers: { "Content-Type": "application/json; charset=utf-8" }
     })))
     .catch(() => {});
@@ -103,7 +110,7 @@ document.querySelectorAll("[data-copy]").forEach((button) => {
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", async () => {
     try {
-      const registration = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+      const registration = await navigator.serviceWorker.register(appPath("/sw.js"), { scope: appPath("/") });
       const notice = document.getElementById("update-notice");
       const apply = document.getElementById("apply-update");
       let acceptedUpdate = false;

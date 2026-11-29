@@ -73,10 +73,15 @@ type healthI2P struct {
 	Provider string `json:"provider"`
 }
 
+type healthCache struct {
+	Fallback bool `json:"fallback"`
+}
+
 type healthFeatures struct {
-	Tor   healthTor `json:"tor"`
-	I2P   healthI2P `json:"i2p"`
-	GeoIP bool      `json:"geoip"`
+	Tor   healthTor   `json:"tor"`
+	I2P   healthI2P   `json:"i2p"`
+	GeoIP bool        `json:"geoip"`
+	Cache healthCache `json:"cache"`
 }
 
 type healthChecks struct {
@@ -84,6 +89,8 @@ type healthChecks struct {
 	Cache     string `json:"cache"`
 	Disk      string `json:"disk"`
 	Scheduler string `json:"scheduler"`
+	Tor       string `json:"tor,omitempty"`
+	I2P       string `json:"i2p,omitempty"`
 }
 
 type healthStats struct {
@@ -124,8 +131,45 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) buildHealthResponse(r *http.Request) healthResponse {
 	checks := s.healthChecks.load()
+	project := healthProject{
+		Name: "mail",
+	}
+	if s.cfg != nil {
+		if value := strings.TrimSpace(s.cfg.Server.Branding.Title); value != "" {
+			project.Name = value
+		}
+		project.Tagline = strings.TrimSpace(s.cfg.Server.Branding.Tagline)
+		project.Description = strings.TrimSpace(s.cfg.Server.Branding.Description)
+	}
+	torHealth := healthTor{State: "disabled", Status: "disabled"}
+	if s.torManager != nil {
+		status := s.torManager.Status()
+		publicStatus := torHealthStatus(status.State)
+		torHealth = healthTor{Enabled: status.Enabled, Running: status.Running, State: torHealthState(status.State), Status: publicStatus, Hostname: status.Address}
+		switch torHealth.Status {
+		case "starting", "healthy":
+			checks.Tor = "ok"
+		case "unavailable":
+			checks.Tor = "degraded"
+		}
+	}
+	i2pHealth := healthI2P{State: "disabled", Status: "disabled", Provider: "none"}
+	if s.i2pManager != nil {
+		status := s.i2pManager.Status()
+		publicStatus := i2pHealthStatus(status.State)
+		i2pHealth = healthI2P{Enabled: status.Enabled, Running: status.Running, State: status.State, Status: publicStatus, Hostname: status.Address, Provider: status.Provider}
+		switch publicStatus {
+		case "starting", "healthy":
+			checks.I2P = "ok"
+		case "unavailable":
+			checks.I2P = "degraded"
+		}
+	}
 	state := "healthy"
 	if checks.Cache == "error" || checks.Scheduler == "error" {
+		state = "degraded"
+	}
+	if checks.Tor == "degraded" || checks.I2P == "degraded" {
 		state = "degraded"
 	}
 	if checks.Database == "error" || checks.Disk == "error" {
@@ -149,11 +193,7 @@ func (s *Server) buildHealthResponse(r *http.Request) healthResponse {
 		}
 	}
 	return healthResponse{
-		Project: healthProject{
-			Name:        "mail",
-			Tagline:     "Self-hosted mail infrastructure management",
-			Description: "A management service for mail infrastructure and its supporting services.",
-		},
+		Project:   project,
 		Status:    state,
 		Version:   applicationVersion(),
 		GoVersion: runtime.Version(),
@@ -162,11 +202,50 @@ func (s *Server) buildHealthResponse(r *http.Request) healthResponse {
 		Mode:      mode,
 		Timestamp: time.Now().UTC().Truncate(time.Second),
 		Features: healthFeatures{
-			Tor: healthTor{State: "disabled", Status: "disabled"},
-			I2P: healthI2P{State: "disabled", Status: "disabled", Provider: "none"},
+			Tor: torHealth,
+			I2P: i2pHealth,
 		},
 		Checks: checks,
 		Stats:  s.stats.snapshot(time.Now()),
+	}
+}
+
+func i2pHealthStatus(state string) string {
+	switch state {
+	case "no_provider", "disabled":
+		return "disabled"
+	case "starting", "building":
+		return "starting"
+	case "running":
+		return "healthy"
+	default:
+		return "unavailable"
+	}
+}
+
+func torHealthStatus(state string) string {
+	switch state {
+	case "starting", "building", "restarting":
+		return "starting"
+	case "healthy", "running":
+		return "healthy"
+	case "unavailable", "error":
+		return "unavailable"
+	case "disabled", "no_provider":
+		return "disabled"
+	default:
+		return "disabled"
+	}
+}
+
+func torHealthState(state string) string {
+	switch state {
+	case "disabled", "no_provider", "starting", "building":
+		return state
+	case "healthy", "running":
+		return "running"
+	default:
+		return "error"
 	}
 }
 
@@ -228,18 +307,32 @@ func writeHealthAPIText(w http.ResponseWriter, health healthResponse) {
 	if health.Features.GeoIP {
 		geoIP = "enabled"
 	}
+	torStatus := health.Features.Tor.Status
+	if health.Features.Tor.Hostname != "" {
+		torStatus += " " + health.Features.Tor.Hostname
+	}
 	_, _ = fmt.Fprintf(w, "project.name: %s\nproject.tagline: %s\nproject.description: %s\nstatus: %s\nversion: %s\ngo_version: %s\nbuild.commit: %s\nbuild.date: %s\nuptime: %s\nmode: %s\ntimestamp: %s\nfeatures.tor: %s\nfeatures.i2p: %s provider=%s state=%s\nfeatures.geoip: %s\nchecks.database: %s\nchecks.cache: %s\nchecks.disk: %s\nchecks.scheduler: %s\nstats.requests_total: %d\nstats.requests_24h: %d\nstats.active_connections: %d\n",
 		health.Project.Name, health.Project.Tagline, health.Project.Description, health.Status, health.Version,
 		health.GoVersion, health.Build.Commit, health.Build.Date, health.Uptime, health.Mode,
-		health.Timestamp.Format(time.RFC3339), health.Features.Tor.Status, health.Features.I2P.Status,
+		health.Timestamp.Format(time.RFC3339), torStatus, health.Features.I2P.Status,
 		health.Features.I2P.Provider, health.Features.I2P.State, geoIP, health.Checks.Database, health.Checks.Cache, health.Checks.Disk,
 		health.Checks.Scheduler, health.Stats.RequestsTotal, health.Stats.Requests24h, health.Stats.ActiveConns)
+	if health.Checks.Tor != "" {
+		_, _ = fmt.Fprintf(w, "checks.tor: %s\n", health.Checks.Tor)
+	}
+	if health.Checks.I2P != "" {
+		_, _ = fmt.Fprintf(w, "checks.i2p: %s\n", health.Checks.I2P)
+	}
 }
 
 func writeHealthFrontendText(w http.ResponseWriter, health healthResponse, lang string, translate func(string) string, formatTime func(string) string, formatDuration func(time.Duration) string) {
 	geoIP := translate("health.state.disabled")
 	if health.Features.GeoIP {
 		geoIP = translate("health.state.enabled")
+	}
+	torStatus := translate("health.state." + health.Features.Tor.Status)
+	if health.Features.Tor.Hostname != "" {
+		torStatus += " " + health.Features.Tor.Hostname
 	}
 	_, _ = fmt.Fprintf(w, "%s - %s\n\n%s: %s\n%s: %s\n%s: %s (%s)\n%s: %s\n%s: %s\n%s: %s\n%s: %s\n\n%s\n  %s: %s\n  %s: %s (%s: %s)\n  %s: %s\n\n%s\n  %s: %s\n  %s: %s\n  %s: %s\n  %s: %s\n\n%s\n  %s: %s\n  %s: %s\n  %s: %s\n",
 		health.Project.Name, translate("health.page.title"),
@@ -250,7 +343,7 @@ func writeHealthFrontendText(w http.ResponseWriter, health healthResponse, lang 
 		translate("health.uptime"), formatDuration(time.Since(processStartedAt)),
 		translate("health.mode"), translate("health.mode."+health.Mode),
 		translate("health.checked"), formatTime(health.Timestamp.Format(time.RFC3339)),
-		translate("health.features"), translate("health.feature.tor"), translate("health.state."+health.Features.Tor.Status),
+		translate("health.features"), translate("health.feature.tor"), torStatus,
 		translate("health.feature.i2p"), translate("health.state."+health.Features.I2P.Status), translate("health.provider"), health.Features.I2P.Provider,
 		translate("health.feature.geoip"), geoIP,
 		translate("health.components"), translate("health.database"), translate("health.check."+health.Checks.Database),
@@ -258,6 +351,12 @@ func writeHealthFrontendText(w http.ResponseWriter, health healthResponse, lang 
 		translate("health.scheduler"), translate("health.check."+health.Checks.Scheduler),
 		translate("health.statistics"), translate("health.requests_total"), commonformat.Count(lang, health.Stats.RequestsTotal),
 		translate("health.requests_24h"), commonformat.Count(lang, health.Stats.Requests24h), translate("health.active_connections"), commonformat.Count(lang, health.Stats.ActiveConns))
+	if health.Checks.Tor != "" {
+		_, _ = fmt.Fprintf(w, "%s: %s\n", translate("health.feature.tor"), translate("health.check."+health.Checks.Tor))
+	}
+	if health.Checks.I2P != "" {
+		_, _ = fmt.Fprintf(w, "%s: %s\n", translate("health.feature.i2p"), translate("health.check."+health.Checks.I2P))
+	}
 }
 
 func humanTimestamp(lang, value string, catalog *i18n.Catalog) string {

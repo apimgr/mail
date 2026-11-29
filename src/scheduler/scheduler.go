@@ -36,6 +36,10 @@ type Scheduler struct {
 	securityReportRetentionDays int
 	pgpSecurityDir              string
 	pgpKeyservers               []string
+	diskCheck                   diskCheckOptions
+	diskAlertState              map[string]diskAlert
+	diskMu                      sync.Mutex
+	diskCheckMissingWarned      bool
 	mu                          sync.RWMutex
 	started                     bool
 }
@@ -98,6 +102,7 @@ func New(db *database.DB, schedulerConfig ...config.SchedulerConfig) (*Scheduler
 		config:                      cfg,
 		catchUp:                     catchUp,
 		securityReportRetentionDays: 365,
+		diskAlertState:              make(map[string]diskAlert),
 	}
 
 	// Load task state from database
@@ -328,9 +333,12 @@ func (s *Scheduler) registerBuiltInTasks() {
 	s.RegisterTask("log_rotation", "Log Rotation", "0 0 * * *", s.taskLogRotation, true)
 	s.RegisterTask("backup_daily", "Daily Backup", "0 2 * * *", s.taskBackupDaily, true)
 	s.RegisterTask("backup_hourly", "Hourly Backup", "@hourly", unavailableTask("hourly backup"), false)
-	s.RegisterTask("disk_check", "Disk Space Check", "@every 5m", unavailableTask("disk space monitoring"), true)
+	s.RegisterTask("disk_check", "Disk Space Check", "@every 5m", s.taskDiskCheck, true)
 	s.RegisterTask("database_check", "Database Connection Check", "@every 1m", s.taskDatabaseCheck, true)
 	s.RegisterTask("healthcheck_self", "Self Health Check", "@every 5m", s.taskHealthCheck, true)
+	if handler := s.handlers["i2p_health"]; handler != nil {
+		s.RegisterTask("i2p_health", "I2P Health Check", "@every 10m", handler, true)
+	}
 }
 
 func unavailableTask(subsystem string) TaskHandler {
@@ -380,6 +388,45 @@ func (s *Scheduler) SetTaskHandler(id string, handler TaskHandler) error {
 		return fmt.Errorf("cannot replace task handlers after scheduler startup")
 	}
 	s.handlers[id] = handler
+	return nil
+}
+
+// SetI2PHealthHandler installs the mode-bound I2P monitor. The server may be
+// attached after Start, so this task can be registered while the scheduler runs.
+func (s *Scheduler) SetI2PHealthHandler(handler TaskHandler) error {
+	if handler == nil {
+		return fmt.Errorf("I2P health task handler is required")
+	}
+	s.mu.Lock()
+	if _, exists := s.tasks["i2p_health"]; exists {
+		s.mu.Unlock()
+		return fmt.Errorf("I2P health task is already registered")
+	}
+	s.handlers["i2p_health"] = handler
+	started := s.started
+	s.mu.Unlock()
+	if started {
+		s.RegisterTask("i2p_health", "I2P Health Check", "@every 10m", handler, true)
+		s.mu.Lock()
+		task := s.tasks["i2p_health"]
+		runCatchUp := false
+		if task != nil && !task.NextRun.After(time.Now()) {
+			if time.Since(task.NextRun) <= s.catchUp {
+				task.NextRun = time.Now()
+				runCatchUp = true
+			} else {
+				task.NextRun = s.calculateNextRun(task.Schedule)
+			}
+		}
+		s.mu.Unlock()
+		if runCatchUp {
+			s.wg.Add(1)
+			go func() {
+				defer s.wg.Done()
+				s.runTask(task)
+			}()
+		}
+	}
 	return nil
 }
 
@@ -848,7 +895,10 @@ func (s *Scheduler) taskGeoIPUpdate(ctx context.Context) error {
 }
 
 func (s *Scheduler) taskLogRotation(ctx context.Context) error {
-	return fmt.Errorf("log rotation provider is unavailable")
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return logger.Rotate()
 }
 
 func (s *Scheduler) taskBackupDaily(ctx context.Context) error {

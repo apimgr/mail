@@ -39,14 +39,18 @@ users remain unchanged.
 ## Selecting a language
 
 The page footer links to language preferences. Select a language and submit
-the normal POST form; the renderer stores the selection in a one-year,
-HTTP-only `lang` cookie. Each choice is shown by its native name and language
-tag. The Automatic option shows the language the browser would select from its
+the normal POST form. If the visitor has accepted preference cookies, the
+server stores the selection in a one-year `lang` cookie with `Path=/`,
+`SameSite=Lax`, and no `HttpOnly` attribute so the optional theme preview can
+read preference cookies. Without that consent, the form does not write the
+cookie. Each choice is shown by its native name and language tag. The Automatic
+option shows the language the browser would select from its
 `Accept-Language` header. Choose Automatic to remove the stored selection and
-use that browser preference. `?lang=xx` remains a shareable
-one-shot override that selects and stores a supported locale. With no explicit
-selection, the server negotiates `Accept-Language` and falls back to English.
-Arabic pages use right-to-left document direction.
+use that browser preference. A supported `?lang=xx` link selects that language
+for the current response; it writes the cookie only when preference-cookie
+consent is present. With no explicit selection, the server negotiates
+`Accept-Language` and falls back to English. Arabic pages use right-to-left
+document direction.
 
 The built-in privacy policy text for data collection, data usage, and data
 security is translated in every locale. The API returns the data-usage text in

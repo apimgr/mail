@@ -180,6 +180,13 @@ func TestListSecurityReportSummaries(t *testing.T) {
 	if err != nil || encrypted.Algorithm != "aes-256-gcm" || string(encrypted.Body) != "ciphertext" {
 		t.Fatalf("encrypted report export = %#v, err %v", encrypted, err)
 	}
+	contact, err := db.GetEncryptedSecurityReportContact(context.Background(), "sec_0123456789abcdef")
+	if err != nil || string(contact) != "contact" {
+		t.Fatalf("encrypted report contact = %q, err %v", contact, err)
+	}
+	if _, err := db.GetEncryptedSecurityReportContact(context.Background(), "sec_ffffffffffffffff"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("missing encrypted contact error = %v, want sql.ErrNoRows", err)
+	}
 	if _, err := db.GetEncryptedSecurityReport(context.Background(), "sec_ffffffffffffffff"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("missing encrypted report error = %v, want sql.ErrNoRows", err)
 	}
@@ -366,7 +373,7 @@ func testOwnerPrimaryTokenPersistence(t *testing.T, db *DB) {
 		t.Fatalf("create owner primary token: %v", err)
 	}
 	identity, valid, err := db.ResolveOwnerToken(context.Background(), "own_abcdefgh", hash)
-	if err != nil || !valid || identity.OwnerID != ownerID || identity.Kind != "primary" {
+	if err != nil || !valid || identity.OwnerID != ownerID || identity.Kind != "primary" || identity.Scope != "global" {
 		t.Fatalf("resolved owner token = %#v, valid=%v, err=%v", identity, valid, err)
 	}
 	var lastSeen, lastUsed int64
@@ -441,6 +448,10 @@ func TestLegacyAPITokenIDsBecomeOpaqueUUIDv7(t *testing.T) {
 	if err != nil || parsed.Version() != 7 || legacyID != 7 {
 		t.Fatalf("migrated token id=%q legacy id=%d (parse err=%v)", id, legacyID, err)
 	}
+	var scope string
+	if err := db.ServerDB.QueryRow("SELECT scope FROM api_tokens WHERE id = ?", id).Scan(&scope); err != nil || scope != "global" {
+		t.Fatalf("migrated primary token scope = %q, err=%v; want global", scope, err)
+	}
 	if err := db.EnsureSchema(); err != nil {
 		t.Fatalf("migrated schema is not idempotent: %v", err)
 	}
@@ -510,6 +521,46 @@ func TestRateLimitCounterPersistence(t *testing.T) {
 	got, err := db.LoadRateLimits(context.Background())
 	if err != nil || len(got) != 1 || got[0] != want[0] {
 		t.Fatalf("persisted rate-limit counters = %#v, err=%v", got, err)
+	}
+}
+
+func TestRateLimitKeyMigrationAndServerStateSchema(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Database.Driver = "sqlite"
+	cfg.Database.Name = filepath.Join(t.TempDir(), "server.db")
+	db, err := Connect(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatal(err)
+	}
+	var table string
+	if err := db.ServerDB.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'server_state'`).Scan(&table); err != nil || table != "server_state" {
+		t.Fatalf("server_state table = %q, err=%v", table, err)
+	}
+	legacy := RateLimitRecord{Key: "ip:192.0.2.45:write:60", Count: 4, Previous: 2, WindowStart: 1_700_000_000}
+	if err := db.FlushRateLimits(context.Background(), []RateLimitRecord{legacy}, time.Unix(1_700_000_030, 0)); err != nil {
+		t.Fatal(err)
+	}
+	secret, err := db.GeneratedSecret(context.Background(), "installation_secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.MigrateRateLimitKeys(context.Background(), secret); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.LoadRateLimits(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Key == legacy.Key || len(got[0].Key) != 67 || got[0].Count != legacy.Count || got[0].Previous != legacy.Previous {
+		t.Fatalf("migrated rate-limit counters = %#v", got)
 	}
 }
 

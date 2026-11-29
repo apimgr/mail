@@ -6,13 +6,14 @@
   <meta name="description" content="{{t .Lang .DescriptionKey}}">
   <meta name="robots" content="{{if .NoIndex}}noindex,nofollow{{else}}index,follow{{end}}">
   <meta name="theme-color" content="#282a36">
+  <meta name="app-baseurl" content="{{.BaseURL}}">
   <meta name="offline-title" content="{{t .Lang "offline.title"}}">
   <meta name="offline-heading" content="{{t .Lang "offline.heading"}}">
   <meta name="offline-message" content="{{t .Lang "offline.message"}}">
   <meta name="offline-reload" content="{{t .Lang "offline.reload"}}">
   <title>{{if .Status}}{{t .Lang "app.name"}} - {{t .Lang "health.page.title"}}{{else}}{{t .Lang .TitleKey}} · {{t .Lang "app.name"}}{{end}}</title>
   {{if .Canonical}}<link rel="canonical" href="{{.Canonical}}">{{end}}
-  <link rel="manifest" href="/manifest.json">
+  <link rel="manifest" href="{{path "/manifest.json"}}">
   <link rel="icon" href="{{path "/static/icons/mail.svg"}}" type="image/svg+xml">
   <link rel="stylesheet" href="{{path "/static/css/app.css"}}">
   {{if .GraphQLEndpoint}}
@@ -44,7 +45,8 @@
     <label class="hamburger" for="nav-toggle" aria-label="{{t .Lang "nav.menu"}}"><span aria-hidden="true">☰</span></label>
     <div class="header-actions">
       <a class="preferences-link{{if eq .CurrentPath "/server/preferences"}} active{{end}}" href="{{path "/server/preferences"}}" {{if eq .CurrentPath "/server/preferences"}}aria-current="page"{{end}}>{{t .Lang "nav.preferences"}}</a>
-      <form method="post" action="/server/preferences">
+      {{if not .Preferences}}
+      <form method="post" action="{{path "/server/preferences"}}">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <input type="hidden" name="lang" value="{{if .AutomaticLang}}auto{{else}}{{.Lang}}{{end}}">
         <input type="hidden" name="theme" value="{{.ThemeNext}}">
@@ -53,6 +55,7 @@
           <span>{{t .Lang (printf "preferences.theme.%s" .ThemeNext)}}</span>
         </button>
       </form>
+      {{end}}
     </div>
     {{if .HeaderHTML}}{{.HeaderHTML}}{{end}}</header>
   <nav class="nav-drawer" aria-label="{{t .Lang "nav.label"}}"><a href="{{path "/"}}" {{if eq .CurrentPath "/"}}aria-current="page" class="active"{{end}}>{{t .Lang "nav.home"}}</a></nav>
@@ -68,7 +71,7 @@
         <h1 class="page-title">{{t .Lang .TitleKey}}</h1>
         <p class="page-lead">{{t .Lang .DescriptionKey}}</p>
       </header>
-      {{if .ConsentRequired}}<p class="alert alert-info" role="status">{{t .Lang "preferences.consent.required"}} <a href="/server/preferences#privacy">{{t .Lang "preferences.consent.manage"}}</a>.</p>{{end}}
+      {{if .ConsentRequired}}<p class="alert alert-info" role="status">{{t .Lang "preferences.consent.required"}} <a href="{{path "/server/preferences#privacy"}}">{{t .Lang "preferences.consent.manage"}}</a>.</p>{{end}}
       {{if .Privacy}}
       <article>
         <p class="last-updated">{{t .Lang "privacy.last_updated"}}: <time>{{.Privacy.LastUpdated}}</time></p>
@@ -81,7 +84,7 @@
           <h3>{{t .Lang "privacy.cookies.essential"}}</h3><p>{{.Privacy.Essential.Description}}</p>
           <h3>{{t .Lang "privacy.cookies.preferences"}}</h3><p>{{.Privacy.Preferences.Description}}</p>
           <h3>{{t .Lang "privacy.cookies.analytics"}}</h3>{{if .Privacy.TrackingTypeName}}<p>{{.Privacy.Analytics.Description}}</p><p>{{t .Lang "privacy.analytics.use"}} <strong>{{.Privacy.TrackingTypeName}}</strong>.</p>{{else}}<p>{{t .Lang "privacy.analytics.disabled"}}</p>{{end}}
-          <p><a class="btn btn-secondary" href="/server/preferences#privacy">{{t .Lang "privacy.cookies.manage"}}</a></p>
+          <p><a class="btn btn-secondary" href="{{path "/server/preferences#privacy"}}">{{t .Lang "privacy.cookies.manage"}}</a></p>
         </section>
         <section class="section-card" id="data-collection" aria-labelledby="data-collection-title"><h2 id="data-collection-title">{{t .Lang "privacy.collection.title"}}</h2><p>{{.Privacy.DataCollection}}</p></section>
         <section class="section-card" id="data-usage" aria-labelledby="data-usage-title"><h2 id="data-usage-title">{{t .Lang "privacy.usage.title"}}</h2>{{.Privacy.DataUsage}}</section>
@@ -93,18 +96,18 @@
         </section>
         <section class="section-card" id="data-retention" aria-labelledby="data-retention-title"><h2 id="data-retention-title">{{t .Lang "privacy.retention.title"}}</h2><p>{{.Privacy.Retention}}</p></section>
         <section class="section-card" id="third-parties" aria-labelledby="third-parties-title"><h2 id="third-parties-title">{{t .Lang "privacy.third_party.title"}}</h2>{{if .Privacy.Services}}<div class="table-wrapper"><table class="data-table"><thead><tr><th>{{t .Lang "privacy.third_party.service"}}</th><th>{{t .Lang "privacy.third_party.purpose"}}</th><th>{{t .Lang "privacy.third_party.data"}}</th><th>{{t .Lang "privacy.third_party.policy"}}</th></tr></thead><tbody>{{range .Privacy.Services}}<tr><td>{{.Name}}</td><td>{{.Purpose}}</td><td>{{.DataSent}}</td><td>{{if .PolicyURL}}<a href="{{.PolicyURL}}" target="_blank" rel="noopener noreferrer">{{t $.Lang "privacy.third_party.view_policy"}}</a>{{end}}</td></tr>{{end}}</tbody></table></div>{{else}}<p><strong>{{t .Lang "privacy.third_party.empty"}}</strong></p>{{if .Privacy.TrackingTypeName}}<p>{{t .Lang "privacy.third_party.analytics"}} {{.Privacy.TrackingTypeName}}.</p>{{end}}{{end}}</section>
-        <section class="section-card" id="your-rights" aria-labelledby="your-rights-title"><h2 id="your-rights-title">{{t .Lang "privacy.rights.title"}}</h2><p>{{t .Lang "privacy.rights.body"}}</p><ul>{{if .Privacy.ExportAvailable}}<li>{{t .Lang "privacy.rights.export"}}</li>{{end}}{{if .Privacy.DeleteAvailable}}<li>{{t .Lang "privacy.rights.delete"}}</li>{{end}}<li><a href="/server/preferences#privacy">{{t .Lang "privacy.cookies.manage"}}</a></li></ul></section>
-        {{if .Privacy.DataSold}}<section class="section-card" id="ccpa-opt-out" aria-labelledby="ccpa-opt-out-title"><h2 id="ccpa-opt-out-title">{{t .Lang "privacy.ccpa.title"}}</h2><h3>{{t .Lang "privacy.ccpa.do_not_sell"}}</h3><p>{{t .Lang "privacy.ccpa.body"}}</p>{{if .Privacy.CCPAOptOut}}<p role="status">{{t .Lang "privacy.ccpa.opted_out"}}</p><form method="post" action="/server/ccpa"><input type="hidden" name="csrf_token" value="{{.Privacy.CSRFToken}}"><input type="hidden" name="choice" value="opt-in"><button type="submit">{{t .Lang "privacy.ccpa.opt_in"}}</button></form>{{else}}<form method="post" action="/server/ccpa"><input type="hidden" name="csrf_token" value="{{.Privacy.CSRFToken}}"><input type="hidden" name="choice" value="opt-out"><button type="submit">{{t .Lang "privacy.ccpa.optout"}}</button></form>{{end}}<p>{{t .Lang "privacy.ccpa.essential"}}</p></section>{{end}}
+        <section class="section-card" id="your-rights" aria-labelledby="your-rights-title"><h2 id="your-rights-title">{{t .Lang "privacy.rights.title"}}</h2><p>{{t .Lang "privacy.rights.body"}}</p><ul>{{if .Privacy.ExportAvailable}}<li>{{t .Lang "privacy.rights.export"}}</li>{{end}}{{if .Privacy.DeleteAvailable}}<li>{{t .Lang "privacy.rights.delete"}}</li>{{end}}<li><a href="{{path "/server/preferences#privacy"}}">{{t .Lang "privacy.cookies.manage"}}</a></li></ul></section>
+        {{if .Privacy.DataSold}}<section class="section-card" id="ccpa-opt-out" aria-labelledby="ccpa-opt-out-title"><h2 id="ccpa-opt-out-title">{{t .Lang "privacy.ccpa.title"}}</h2><h3>{{t .Lang "privacy.ccpa.do_not_sell"}}</h3><p>{{t .Lang "privacy.ccpa.body"}}</p>{{if .Privacy.CCPAOptOut}}<p role="status">{{t .Lang "privacy.ccpa.opted_out"}}</p><form method="post" action="{{path "/server/ccpa"}}"><input type="hidden" name="csrf_token" value="{{.Privacy.CSRFToken}}"><input type="hidden" name="choice" value="opt-in"><button type="submit">{{t .Lang "privacy.ccpa.opt_in"}}</button></form>{{else}}<form method="post" action="{{path "/server/ccpa"}}"><input type="hidden" name="csrf_token" value="{{.Privacy.CSRFToken}}"><input type="hidden" name="choice" value="opt-out"><button type="submit">{{t .Lang "privacy.ccpa.optout"}}</button></form>{{end}}<p>{{t .Lang "privacy.ccpa.essential"}}</p></section>{{end}}
         {{if .Privacy.ExtensionHTML}}<section class="section-card" id="operator-extension" aria-labelledby="operator-extension-title"><h2 id="operator-extension-title">{{t .Lang "privacy.additional.title"}}</h2>{{.Privacy.ExtensionHTML}}</section>{{end}}
-        <section class="section-card" id="contact" aria-labelledby="contact-title"><h2 id="contact-title">{{t .Lang "privacy.contact.title"}}</h2>{{if .Privacy.DPOEmail}}<p>{{if .Privacy.DPOName}}{{.Privacy.DPOName}}: {{end}}<a href="mailto:{{.Privacy.DPOEmail}}">{{.Privacy.DPOEmail}}</a></p>{{else}}<p>{{t .Lang "privacy.contact.inquiry"}} <a href="/server/security">{{t .Lang "privacy.contact.security"}}</a>.</p>{{end}}<p><a href="/server/dpo">{{t .Lang "privacy.contact.dpo"}}</a></p></section>
+        <section class="section-card" id="contact" aria-labelledby="contact-title"><h2 id="contact-title">{{t .Lang "privacy.contact.title"}}</h2>{{if .Privacy.DPOEmail}}<p>{{if .Privacy.DPOName}}{{.Privacy.DPOName}}: {{end}}<a href="mailto:{{.Privacy.DPOEmail}}">{{.Privacy.DPOEmail}}</a></p>{{else}}<p>{{t .Lang "privacy.contact.inquiry"}} <a href="{{path "/server/security"}}">{{t .Lang "privacy.contact.security"}}</a>.</p>{{end}}<p><a href="{{path "/server/dpo"}}">{{t .Lang "privacy.contact.dpo"}}</a></p></section>
       </article>
       {{end}}
       {{if .DPO}}
       <section class="section-card" aria-labelledby="dpo-contact-title">
         <h2 id="dpo-contact-title">{{t .Lang "dpo.contact.title"}}</h2>
         {{if .DPO.Name}}<p>{{.DPO.Name}}</p>{{end}}
-        {{if .DPO.Email}}<p><a href="mailto:{{.DPO.Email}}">{{.DPO.Email}}</a></p>{{else}}<p>{{t .Lang "dpo.contact.body"}}</p><p><a href="{{.DPO.SecurityURL}}">{{t .Lang "page.security.title"}}</a></p>{{end}}
-        <p><a href="{{.DPO.PrivacyURL}}">{{t .Lang "page.privacy.title"}}</a></p>
+        {{if .DPO.Email}}<p><a href="mailto:{{.DPO.Email}}">{{.DPO.Email}}</a></p>{{else}}<p>{{t .Lang "dpo.contact.body"}}</p><p><a href="{{path .DPO.SecurityURL}}">{{t .Lang "page.security.title"}}</a></p>{{end}}
+        <p><a href="{{path .DPO.PrivacyURL}}">{{t .Lang "page.privacy.title"}}</a></p>
       </section>
       {{end}}
       {{if .SecurityPolicyHTML}}<section class="section-card" aria-labelledby="security-policy-content"><h2 id="security-policy-content">{{t .Lang "security.policy.title"}}</h2>{{.SecurityPolicyHTML}}</section>{{end}}
@@ -126,16 +129,16 @@
       {{if .GraphQLEndpoint}}
       <section class="section-card api-explorer" aria-labelledby="graphql-explorer-title">
         <h2 id="graphql-explorer-title">{{t .Lang "graphql.status.title"}}</h2>
-        <p>{{t .Lang "graphql.status.body"}} <a href="{{.GraphQLEndpoint}}">{{t .Lang "page.graphql.title"}}</a></p>
-        <noscript><p role="status">{{t .Lang "graphql.status.body"}} <a href="{{.GraphQLEndpoint}}">{{t .Lang "page.graphql.title"}}</a></p></noscript>
-        <div id="graphiql" data-endpoint="{{.GraphQLEndpoint}}" aria-label="{{t .Lang "page.graphql.title"}}"></div>
+        <p>{{t .Lang "graphql.status.body"}} <a href="{{path .GraphQLEndpoint}}">{{t .Lang "page.graphql.title"}}</a></p>
+        <noscript><p role="status">{{t .Lang "graphql.status.body"}} <a href="{{path .GraphQLEndpoint}}">{{t .Lang "page.graphql.title"}}</a></p></noscript>
+        <div id="graphiql" data-endpoint="{{path .GraphQLEndpoint}}" aria-label="{{t .Lang "page.graphql.title"}}"></div>
       </section>
       {{end}}
       {{if .SwaggerEndpoint}}
       <section class="section-card" aria-labelledby="swagger-title">
         <h2 id="swagger-title">{{t .Lang "page.swagger.title"}}</h2>
-        <div id="swagger-ui" data-endpoint="{{.SwaggerEndpoint}}" data-theme="{{.Theme}}"></div>
-        <noscript><p role="status">{{t .Lang "swagger.noscript.body"}}</p><p><a href="{{.SwaggerEndpoint}}">{{t .Lang "swagger.noscript.link"}}</a></p></noscript>
+        <div id="swagger-ui" data-endpoint="{{path .SwaggerEndpoint}}" data-theme="{{.Theme}}"></div>
+        <noscript><p role="status">{{t .Lang "swagger.noscript.body"}}</p><p><a href="{{path .SwaggerEndpoint}}">{{t .Lang "swagger.noscript.link"}}</a></p></noscript>
       </section>
       {{end}}
       {{range .Sections}}
@@ -143,6 +146,7 @@
         <h2 id="{{.ID}}">{{t $.Lang .HeadingKey}}</h2>
         <p>{{t $.Lang .BodyKey}}</p>
         {{if .Links}}<ul class="hub-list">{{range .Links}}<li><a href="{{path .Path}}">{{t $.Lang .LabelKey}}</a></li>{{end}}</ul>{{end}}
+        {{if .Email}}<p>{{t $.Lang "contact.abuse.email_intro"}} <a href="mailto:{{.Email}}">{{.Email}}</a></p>{{end}}
       </section>
       {{end}}
       {{if .SecurityExpires}}
@@ -162,7 +166,8 @@
       <section class="section-card" aria-labelledby="security-report-form-title">
         <h2 id="security-report-form-title">{{t .Lang "security.report.form.title"}}</h2>
         {{if .ContactForm.Error}}<p class="alert alert-error" role="alert">{{t .Lang .ContactForm.Error}}</p>{{end}}
-        <form method="post" action="/server/contact">
+        <form method="post" action="{{path "/server/contact"}}">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="type" value="security">
           <input type="hidden" name="security_id" value="{{.ContactForm.SecurityID}}">
           <input type="hidden" name="form_token" value="{{.ContactForm.FormToken}}">
@@ -193,7 +198,8 @@
       <section class="section-card" aria-labelledby="security-report-review-title">
         <h2 id="security-report-review-title">{{t .Lang "security.report.review.title"}}</h2>
         <dl><dt>{{t .Lang "security.report.summary"}}</dt><dd>{{.SecurityReview.Summary}}</dd><dt>{{t .Lang "security.report.component"}}</dt><dd>{{.SecurityReview.Component}}</dd><dt>{{t .Lang "security.report.severity"}}</dt><dd>{{.SecurityReview.Severity}}</dd>{{if .SecurityReview.ReportedURL}}<dt>{{t .Lang "security.report.url"}}</dt><dd>{{.SecurityReview.ReportedURL}}</dd>{{end}}</dl>
-        <form method="post" action="/server/contact">
+        <form method="post" action="{{path "/server/contact"}}">
+          <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="type" value="security"><input type="hidden" name="security_id" value="{{.SecurityReview.SecurityID}}"><input type="hidden" name="review_token" value="{{.SecurityReview.ReviewToken}}"><input type="hidden" name="step" value="confirm">
           <div class="honeypot" aria-hidden="true"><label for="review-website">Website</label><input id="review-website" name="website" tabindex="-1" autocomplete="off"></div>
           <label><input type="checkbox" name="confirmed" required> {{t .Lang "security.report.confirm"}} <span>{{t .Lang "form.required"}}</span></label>
@@ -220,50 +226,53 @@
       {{if .Tokens.NoticeKey}}<p class="alert alert-info" role="status">{{t .Lang .Tokens.NoticeKey}}</p>{{end}}
       <div class="token-layout">
         {{if not .Tokens.Authenticated}}
-        <section class="section-card token-card" aria-labelledby="token-card-title-1"><h2 id="token-card-title-1">{{t .Lang "tokens.new.title"}}</h2><p>{{t .Lang "tokens.new.body"}}</p><form method="post" action="/server/preferences/token/create"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn-primary" type="submit">{{t .Lang "tokens.create"}}</button></form></section>
-        <section class="section-card token-card" aria-labelledby="token-card-title-2"><h2 id="token-card-title-2">{{t .Lang "tokens.restore.title"}}</h2><form method="post" action="/server/preferences/token/restore"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><label for="restore-token">{{t .Lang "tokens.primary.label"}}</label><input id="restore-token" name="token" type="text" autocomplete="off" required placeholder="{{t .Lang "tokens.restore.hint"}}"><button class="btn-primary" type="submit">{{t .Lang "tokens.restore.button"}}</button></form></section>
+        <section class="section-card token-card" aria-labelledby="token-card-title-1"><h2 id="token-card-title-1">{{t .Lang "tokens.new.title"}}</h2><p>{{t .Lang "tokens.new.body"}}</p><form method="post" action="{{path "/server/preferences/token/create"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn-primary" type="submit">{{t .Lang "tokens.create"}}</button></form></section>
+        <section class="section-card token-card" aria-labelledby="token-card-title-2"><h2 id="token-card-title-2">{{t .Lang "tokens.restore.title"}}</h2><form method="post" action="{{path "/server/preferences/token/restore"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><label for="restore-token">{{t .Lang "tokens.primary.label"}}</label><input id="restore-token" name="token" type="text" autocomplete="off" required placeholder="{{t .Lang "tokens.restore.hint"}}"><button class="btn-primary" type="submit">{{t .Lang "tokens.restore.button"}}</button></form></section>
         {{else}}
         <section class="section-card token-card" id="primary" aria-labelledby="token-card-title-3"><h2 id="token-card-title-3">{{t .Lang "tokens.primary.title"}} <span class="status-badge status-active">{{t .Lang "tokens.status.active"}}</span></h2>
           <div class="copy-value"><input class="token-value" id="primary-token-value" type="text" readonly value="{{if .Tokens.Primary.Raw}}{{.Tokens.Primary.Raw}}{{else}}{{.Tokens.Primary.Masked}}{{end}}" aria-label="{{t .Lang "tokens.primary.label"}}">{{if .Tokens.Primary.Raw}}<button type="button" data-copy="primary-token-value">{{t .Lang "tokens.copy"}}</button>{{end}}</div>
           {{if .Tokens.Primary.Raw}}<p role="status">{{t .Lang "tokens.shown_once"}}</p>{{end}}<p>{{t .Lang "tokens.primary.help"}}</p>
-          <div class="token-actions"><form method="post" action="/server/preferences/token/reveal"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">{{t .Lang "tokens.reveal"}}</button></form><button type="button" popovertarget="rotate-primary-confirm">{{t .Lang "tokens.rotate"}}</button></div>
-          <div id="rotate-primary-confirm" popover><h3>{{t .Lang "tokens.rotate.confirm_title"}}</h3><p>{{t .Lang "tokens.rotate.confirm"}}</p><form method="post" action="/server/preferences/token/rotate"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">{{t .Lang "tokens.rotate"}}</button><button type="button" popovertarget="rotate-primary-confirm" popovertargetaction="hide">{{t .Lang "tokens.cancel"}}</button></form></div>
+          <div class="token-actions"><form method="post" action="{{path "/server/preferences/token/reveal"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">{{t .Lang "tokens.reveal"}}</button></form><button type="button" popovertarget="rotate-primary-confirm">{{t .Lang "tokens.rotate"}}</button></div>
+          <div id="rotate-primary-confirm" popover><h3>{{t .Lang "tokens.rotate.confirm_title"}}</h3><p>{{t .Lang "tokens.rotate.confirm"}}</p><form method="post" action="{{path "/server/preferences/token/rotate"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button type="submit">{{t .Lang "tokens.rotate"}}</button><button type="button" popovertarget="rotate-primary-confirm" popovertargetaction="hide">{{t .Lang "tokens.cancel"}}</button></form></div>
         </section>
         <section class="section-card token-card token-linked" id="linked-tokens" aria-labelledby="token-card-title-4"><h2 id="token-card-title-4">{{t .Lang "tokens.linked.title"}} ({{len .Tokens.Linked}})</h2>
           {{if .Tokens.Linked}}<ul class="linked-token-list">{{range .Tokens.Linked}}<li class="linked-token-item" id="token-{{.ID}}"><h3>{{.Name}} <span class="status-badge status-{{.Status}}">{{t $.Lang (printf "tokens.status.%s" .Status)}}</span></h3>
             <div class="copy-value"><input class="token-value" id="token-value-{{.ID}}" type="text" readonly value="{{if .Raw}}{{.Raw}}{{else}}{{.Masked}}{{end}}" aria-label="{{.Name}}">{{if .Raw}}<button type="button" data-copy="token-value-{{.ID}}">{{t $.Lang "tokens.copy"}}</button>{{end}}</div>{{if .Raw}}<p role="status">{{t $.Lang "tokens.shown_once"}}</p>{{end}}
-            <dl><dt>{{t $.Lang "tokens.created"}}</dt><dd><time>{{.Created}}</time></dd><dt>{{t $.Lang "tokens.last_used"}}</dt><dd>{{if .LastUsed}}<time>{{.LastUsed}}</time>{{else}}{{t $.Lang "tokens.never"}}{{end}}</dd><dt>{{t $.Lang "tokens.expires"}}</dt><dd>{{if .Expires}}<time>{{.Expires}}</time>{{else}}{{t $.Lang "tokens.never"}}{{end}}</dd></dl>
-            <div class="token-actions"><form method="post" action="/server/preferences/tokens/{{.ID}}/reveal"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">{{t $.Lang "tokens.reveal"}}</button></form><button type="button" popovertarget="rotate-{{.ID}}">{{t $.Lang "tokens.rotate"}}</button><details class="token-edit"><summary>{{t $.Lang "tokens.edit"}}</summary>
-            <div id="rotate-{{.ID}}" popover><h3>{{t $.Lang "tokens.rotate.confirm_title"}}</h3><p>{{t $.Lang "tokens.rotate.confirm"}}</p><form method="post" action="/server/preferences/tokens/{{.ID}}/rotate"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">{{t $.Lang "tokens.rotate"}}</button><button type="button" popovertarget="rotate-{{.ID}}" popovertargetaction="hide">{{t $.Lang "tokens.cancel"}}</button></form></div>
-            <form method="post" action="/server/preferences/tokens/{{.ID}}/update"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label for="name-{{.ID}}">{{t $.Lang "tokens.name"}}</label><input id="name-{{.ID}}" name="name" value="{{.Name}}" maxlength="64" required><label for="expiry-{{.ID}}">{{t $.Lang "tokens.expiry"}}</label><select id="expiry-{{.ID}}" name="expires"><option value="unchanged">{{t $.Lang "tokens.expiry.keep"}}</option><option value="never">{{t $.Lang "tokens.expiry.never"}}</option><option value="7d">{{t $.Lang "tokens.expiry.7d"}}</option><option value="30d">{{t $.Lang "tokens.expiry.30d"}}</option><option value="90d">{{t $.Lang "tokens.expiry.90d"}}</option><option value="1y">{{t $.Lang "tokens.expiry.1y"}}</option><option value="custom">{{t $.Lang "tokens.expiry.custom"}}</option></select><details><summary>{{t $.Lang "tokens.expiry.custom"}}</summary><label for="expires-on-{{.ID}}">{{t $.Lang "tokens.expires_on"}} (UTC)<input id="expires-on-{{.ID}}" name="expires_on" type="date"></label></details><button type="submit">{{t $.Lang "tokens.save"}}</button></form></details><button class="btn-danger-ghost" type="button" popovertarget="revoke-{{.ID}}">{{t $.Lang "tokens.revoke"}}</button></div>
-            <div id="revoke-{{.ID}}" popover><h3>{{t $.Lang "tokens.revoke"}}</h3><p>{{t $.Lang "tokens.linked.revoke.confirm"}}</p><form method="post" action="/server/preferences/tokens/{{.ID}}/revoke"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn-danger" type="submit">{{t $.Lang "tokens.revoke"}}</button><button type="button" popovertarget="revoke-{{.ID}}" popovertargetaction="hide">{{t $.Lang "tokens.cancel"}}</button></form></div>
+            <dl><dt>{{t $.Lang "tokens.scope"}}</dt><dd>{{t $.Lang (printf "tokens.scope.%s" .Scope)}}</dd><dt>{{t $.Lang "tokens.created"}}</dt><dd><time>{{.Created}}</time></dd><dt>{{t $.Lang "tokens.last_used"}}</dt><dd>{{if .LastUsed}}<time>{{.LastUsed}}</time>{{else}}{{t $.Lang "tokens.never"}}{{end}}</dd><dt>{{t $.Lang "tokens.expires"}}</dt><dd>{{if .Expires}}<time>{{.Expires}}</time>{{else}}{{t $.Lang "tokens.never"}}{{end}}</dd></dl>
+            <div class="token-actions"><form method="post" action="{{path "/server/preferences/tokens/{{.ID}}/reveal"}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">{{t $.Lang "tokens.reveal"}}</button></form><button type="button" popovertarget="rotate-{{.ID}}">{{t $.Lang "tokens.rotate"}}</button><details class="token-edit"><summary>{{t $.Lang "tokens.edit"}}</summary>
+            <div id="rotate-{{.ID}}" popover><h3>{{t $.Lang "tokens.rotate.confirm_title"}}</h3><p>{{t $.Lang "tokens.rotate.confirm"}}</p><form method="post" action="{{path "/server/preferences/tokens/{{.ID}}/rotate"}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button type="submit">{{t $.Lang "tokens.rotate"}}</button><button type="button" popovertarget="rotate-{{.ID}}" popovertargetaction="hide">{{t $.Lang "tokens.cancel"}}</button></form></div>
+            <form method="post" action="{{path "/server/preferences/tokens/{{.ID}}/update"}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><label for="name-{{.ID}}">{{t $.Lang "tokens.name"}}</label><input id="name-{{.ID}}" name="name" value="{{.Name}}" maxlength="64" required><label for="expiry-{{.ID}}">{{t $.Lang "tokens.expiry"}}</label><select id="expiry-{{.ID}}" name="expires"><option value="unchanged">{{t $.Lang "tokens.expiry.keep"}}</option><option value="never">{{t $.Lang "tokens.expiry.never"}}</option><option value="7d">{{t $.Lang "tokens.expiry.7d"}}</option><option value="30d">{{t $.Lang "tokens.expiry.30d"}}</option><option value="90d">{{t $.Lang "tokens.expiry.90d"}}</option><option value="1y">{{t $.Lang "tokens.expiry.1y"}}</option><option value="custom">{{t $.Lang "tokens.expiry.custom"}}</option></select><details><summary>{{t $.Lang "tokens.expiry.custom"}}</summary><label for="expires-on-{{.ID}}">{{t $.Lang "tokens.expires_on"}} (UTC)<input id="expires-on-{{.ID}}" name="expires_on" type="date"></label></details><button type="submit">{{t $.Lang "tokens.save"}}</button></form></details><button class="btn-danger-ghost" type="button" popovertarget="revoke-{{.ID}}">{{t $.Lang "tokens.revoke"}}</button></div>
+            <div id="revoke-{{.ID}}" popover><h3>{{t $.Lang "tokens.revoke"}}</h3><p>{{t $.Lang "tokens.linked.revoke.confirm"}}</p><form method="post" action="{{path "/server/preferences/tokens/{{.ID}}/revoke"}}"><input type="hidden" name="csrf_token" value="{{$.CSRFToken}}"><button class="btn-danger" type="submit">{{t $.Lang "tokens.revoke"}}</button><button type="button" popovertarget="revoke-{{.ID}}" popovertargetaction="hide">{{t $.Lang "tokens.cancel"}}</button></form></div>
           </li>{{end}}</ul>{{else}}<p>{{t .Lang "tokens.linked.empty"}}</p>{{end}}
           <p>{{t .Lang "tokens.linked.hint"}}</p>
         </section>
-        <section class="section-card token-card" aria-labelledby="token-card-title-5"><h2 id="token-card-title-5">{{t .Lang "tokens.create_linked.title"}}</h2><form method="post" action="/server/preferences/tokens"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><div class="token-field-row"><label for="linked-name">{{t .Lang "tokens.name"}}<input id="linked-name" name="name" maxlength="64" required placeholder="{{t .Lang "tokens.name.hint"}}"></label><label for="linked-expiry">{{t .Lang "tokens.expiry"}}<select id="linked-expiry" name="expires"><option value="never">{{t .Lang "tokens.expiry.never"}}</option><option value="7d">{{t .Lang "tokens.expiry.7d"}}</option><option value="30d">{{t .Lang "tokens.expiry.30d"}}</option><option value="90d">{{t .Lang "tokens.expiry.90d"}}</option><option value="1y">{{t .Lang "tokens.expiry.1y"}}</option><option value="custom">{{t .Lang "tokens.expiry.custom"}}</option></select></label></div><details><summary>{{t .Lang "tokens.expiry.custom"}}</summary><label for="linked-expires-on">{{t .Lang "tokens.expires_on"}} (UTC)<input id="linked-expires-on" name="expires_on" type="date"></label></details><button class="btn-primary" type="submit">{{t .Lang "tokens.create"}}</button></form></section>
-        <section class="section-card token-card" aria-labelledby="token-card-title-6"><h2 id="token-card-title-6">{{t .Lang "tokens.browser.title"}}</h2><p>{{t .Lang "tokens.browser.body"}}</p><button class="btn-danger-ghost" type="button" popovertarget="forget-token-confirm">{{t .Lang "tokens.forget"}}</button><div id="forget-token-confirm" popover><h3>{{t .Lang "tokens.forget"}}</h3><p>{{t .Lang "tokens.forget.confirm"}}</p><form method="post" action="/server/preferences/token/forget"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn-danger-ghost" type="submit">{{t .Lang "tokens.forget"}}</button><button type="button" popovertarget="forget-token-confirm" popovertargetaction="hide">{{t .Lang "tokens.cancel"}}</button></form></div></section>
-        <section class="section-card token-card token-revoke-primary" id="revoke-primary" aria-labelledby="token-card-title-7"><h2 id="token-card-title-7">{{t .Lang "tokens.revoke_primary.title"}}</h2><p>{{t .Lang "tokens.revoke_primary.body"}} {{.Tokens.LinkedCount}} {{t .Lang "tokens.linked.tokens"}} {{t .Lang "tokens.and"}} {{.Tokens.ResourceCount}} {{t .Lang "tokens.items"}}.</p><button class="btn-danger" type="button" popovertarget="revoke-primary-confirm">{{t .Lang "tokens.revoke_primary.button"}}</button><div id="revoke-primary-confirm" popover><h3>{{t .Lang "tokens.revoke_primary.title"}}</h3><p>{{t .Lang "tokens.revoke_primary.confirm"}}</p><form method="post" action="/server/preferences/token/revoke"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><label for="confirm-last4">{{t .Lang "tokens.revoke_primary.last4"}} ({{.Tokens.TokenLast4}})</label><input id="confirm-last4" name="confirm" type="text" maxlength="4" required autocomplete="off"><button class="btn-danger" type="submit">{{t .Lang "tokens.revoke_primary.button"}}</button><button type="button" popovertarget="revoke-primary-confirm" popovertargetaction="hide">{{t .Lang "tokens.cancel"}}</button></form></div></section>
+        <section class="section-card token-card" aria-labelledby="token-card-title-5"><h2 id="token-card-title-5">{{t .Lang "tokens.create_linked.title"}}</h2><form method="post" action="{{path "/server/preferences/tokens"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><div class="token-field-row"><label for="linked-name">{{t .Lang "tokens.name"}}<input id="linked-name" name="name" maxlength="64" required placeholder="{{t .Lang "tokens.name.hint"}}"></label><label for="linked-scope">{{t .Lang "tokens.scope"}}<select id="linked-scope" name="scope"><option value="read-write">{{t .Lang "tokens.scope.read-write"}}</option><option value="read">{{t .Lang "tokens.scope.read"}}</option></select></label><label for="linked-expiry">{{t .Lang "tokens.expiry"}}<select id="linked-expiry" name="expires"><option value="never">{{t .Lang "tokens.expiry.never"}}</option><option value="7d">{{t .Lang "tokens.expiry.7d"}}</option><option value="30d">{{t .Lang "tokens.expiry.30d"}}</option><option value="90d">{{t .Lang "tokens.expiry.90d"}}</option><option value="1y">{{t .Lang "tokens.expiry.1y"}}</option><option value="custom">{{t .Lang "tokens.expiry.custom"}}</option></select></label></div><details><summary>{{t .Lang "tokens.expiry.custom"}}</summary><label for="linked-expires-on">{{t .Lang "tokens.expires_on"}} (UTC)<input id="linked-expires-on" name="expires_on" type="date"></label></details><button class="btn-primary" type="submit">{{t .Lang "tokens.create"}}</button></form></section>
+        <section class="section-card token-card" aria-labelledby="token-card-title-6"><h2 id="token-card-title-6">{{t .Lang "tokens.browser.title"}}</h2><p>{{t .Lang "tokens.browser.body"}}</p><button class="btn-danger-ghost" type="button" popovertarget="forget-token-confirm">{{t .Lang "tokens.forget"}}</button><div id="forget-token-confirm" popover><h3>{{t .Lang "tokens.forget"}}</h3><p>{{t .Lang "tokens.forget.confirm"}}</p><form method="post" action="{{path "/server/preferences/token/forget"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><button class="btn-danger-ghost" type="submit">{{t .Lang "tokens.forget"}}</button><button type="button" popovertarget="forget-token-confirm" popovertargetaction="hide">{{t .Lang "tokens.cancel"}}</button></form></div></section>
+        <section class="section-card token-card token-revoke-primary" id="revoke-primary" aria-labelledby="token-card-title-7"><h2 id="token-card-title-7">{{t .Lang "tokens.revoke_primary.title"}}</h2><p>{{t .Lang "tokens.revoke_primary.body"}} {{.Tokens.LinkedCount}} {{t .Lang "tokens.linked.tokens"}} {{t .Lang "tokens.and"}} {{.Tokens.ResourceCount}} {{t .Lang "tokens.items"}}.</p><button class="btn-danger" type="button" popovertarget="revoke-primary-confirm">{{t .Lang "tokens.revoke_primary.button"}}</button><div id="revoke-primary-confirm" popover><h3>{{t .Lang "tokens.revoke_primary.title"}}</h3><p>{{t .Lang "tokens.revoke_primary.confirm"}}</p><form method="post" action="{{path "/server/preferences/token/revoke"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><label for="confirm-last4">{{t .Lang "tokens.revoke_primary.last4"}} ({{.Tokens.TokenLast4}})</label><input id="confirm-last4" name="confirm" type="text" maxlength="4" required autocomplete="off"><button class="btn-danger" type="submit">{{t .Lang "tokens.revoke_primary.button"}}</button><button type="button" popovertarget="revoke-primary-confirm" popovertargetaction="hide">{{t .Lang "tokens.cancel"}}</button></form></div></section>
         {{end}}
       </div>
       {{end}}
       {{if and .Preferences (not .Sync)}}
-      <section class="section-card" aria-labelledby="language">
-        <h2 id="language">{{t .Lang "preferences.language.title"}}</h2>
-        <p>{{t .Lang "preferences.language.body"}}</p>
+      <section class="section-card" aria-labelledby="preferences-title">
+        <h2 id="preferences-title">{{t .Lang "nav.preferences"}}</h2>
+        <p>{{t .Lang "preferences.lead"}}</p>
         {{if .ErrorKey}}<p role="alert">{{t .Lang .ErrorKey}}</p>{{end}}
-        <form method="post" action="/server/preferences">
+        <form method="post" action="{{path "/server/preferences"}}">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <input type="hidden" name="consent_form" value="1">
-          <label for="language">{{t .Lang "preferences.language.label"}}</label>
-          <select id="language" name="lang">
-            <option value="auto" {{if .AutomaticLang}}selected{{end}}>{{t .Lang "preferences.language.auto"}} ({{.AutomaticLanguageName}})</option>
-            {{range .Languages}}<option value="{{.Code}}" lang="{{.Code}}" {{if and (not $.AutomaticLang) (eq $.Lang .Code)}}selected{{end}}>{{.Native}}</option>{{end}}
-          </select>
+          <input type="hidden" name="redirect" value="{{.CancelTarget}}">
+          <h3 class="form-section-heading" id="preferences-appearance">{{t .Lang "preferences.appearance.title"}}</h3>
           <label for="theme">{{t .Lang "preferences.theme.label"}}</label>
           <select id="theme" name="theme">
             <option value="auto" {{if eq .Theme ""}}selected{{end}}>{{t .Lang "preferences.theme.auto"}}</option>
             <option value="light" {{if eq .Theme "light"}}selected{{end}}>{{t .Lang "preferences.theme.light"}}</option>
             <option value="dark" {{if eq .Theme "dark"}}selected{{end}}>{{t .Lang "preferences.theme.dark"}}</option>
+          </select>
+          <h3 class="form-section-heading" id="language">{{t .Lang "preferences.language.title"}}</h3>
+          <label for="language-select">{{t .Lang "preferences.language.label"}}</label>
+          <select id="language-select" name="lang">
+            <option value="auto" {{if .AutomaticLang}}selected{{end}}>{{t .Lang "preferences.language.auto"}} ({{.AutomaticLanguageName}})</option>
+            {{range .Languages}}<option value="{{.Code}}" lang="{{.Code}}" {{if and (not $.AutomaticLang) (eq $.Lang .Code)}}selected{{end}}>{{.Native}}</option>{{end}}
           </select>
           <fieldset id="privacy">
             <legend>{{t .Lang "preferences.privacy.title"}}</legend>
@@ -272,16 +281,16 @@
             <label><input type="checkbox" name="consent_analytics" {{if .ConsentAnalytics}}checked{{end}}> {{t .Lang "preferences.cookies.analytics"}}</label>
             {{if .DataSold}}<label><input type="checkbox" name="ccpa_opt_out" {{if .CCPAOptOut}}checked{{end}}> {{t .Lang "preferences.ccpa"}}</label>{{end}}
           </fieldset>
-          <div class="form-actions">
-            <a href="{{.CancelTarget}}">{{t .Lang "preferences.cancel"}}</a>
-            <button type="button" popovertarget="reset-warning">{{t .Lang "preferences.reset"}}</button>
-            <button type="submit">{{t .Lang "preferences.save"}}</button>
+          <div class="form-actions preferences-actions">
+            <button class="btn-primary" type="submit">{{t .Lang "preferences.save"}}</button>
+            <a class="btn-secondary" href="{{.CancelTarget}}">{{t .Lang "preferences.cancel"}}</a>
+            <div class="preferences-reset-group"><button class="btn-danger preferences-reset" type="button" popovertarget="reset-warning">{{t .Lang "preferences.reset"}}</button></div>
           </div>
           <div id="reset-warning" popover>
             <h2>{{t .Lang "preferences.reset.title"}}</h2>
             <p>{{t .Lang "preferences.reset.warning"}}</p>
             <button type="button" popovertarget="reset-warning" popovertargetaction="hide">{{t .Lang "preferences.reset.keep"}}</button>
-            <button type="submit" name="action" value="reset">{{t .Lang "preferences.reset.confirm"}}</button>
+            <button class="btn-danger" type="submit" name="action" value="reset">{{t .Lang "preferences.reset.confirm"}}</button>
           </div>
         </form>
       </section>
@@ -292,7 +301,7 @@
         <h2 id="preference-sync">{{t .Lang "preferences.sync.export"}}</h2>
         <label for="sync-url">{{t .Lang "preferences.sync.link"}}</label><div class="copy-value"><input id="sync-url" readonly value="{{.SyncURL}}"><button type="button" class="copy-btn" data-copy="sync-url">{{t .Lang "preferences.copy"}}</button></div>
         <label for="sync-code">{{t .Lang "preferences.sync.code"}}</label><div class="copy-value"><input id="sync-code" readonly value="{{.SyncCode}}"><button type="button" class="copy-btn" data-copy="sync-code">{{t .Lang "preferences.copy"}}</button></div>
-        <form method="post" action="/server/preferences/sync">
+        <form method="post" action="{{path "/server/preferences/sync"}}">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <label for="sync-import">{{t .Lang "preferences.sync.import"}}</label><input id="sync-import" name="code" autocomplete="off">
           <button type="submit">{{t .Lang "preferences.sync.import"}}</button>
@@ -328,6 +337,7 @@
           <tr><td>{{t $.Lang "health.cache"}}</td><td><span class="status {{checkClass .Checks.Cache}}">{{t $.Lang (printf "health.check.%s" .Checks.Cache)}}</span></td></tr>
           <tr><td>{{t $.Lang "health.disk"}}</td><td><span class="status {{checkClass .Checks.Disk}}">{{t $.Lang (printf "health.check.%s" .Checks.Disk)}}</span></td></tr>
           <tr><td>{{t $.Lang "health.scheduler"}}</td><td><span class="status {{checkClass .Checks.Scheduler}}">{{t $.Lang (printf "health.check.%s" .Checks.Scheduler)}}</span></td></tr>
+          {{if .Checks.Tor}}<tr><td>{{t $.Lang "health.feature.tor"}}</td><td><span class="status {{checkClass .Checks.Tor}}">{{t $.Lang (printf "health.check.%s" .Checks.Tor)}}</span></td></tr>{{end}}
         </tbody></table></div>
       </section>
       <section class="section-card" aria-labelledby="health-stats"><h2 id="health-stats">{{t $.Lang "health.statistics"}}</h2>
@@ -352,10 +362,10 @@
   </footer>
   {{if not .HasConsentCookie}}
   <aside id="cookie-consent" class="cookie-banner" data-sold="{{.DataSold}}" data-position="{{.ConsentPosition}}" aria-label="{{t .Lang "privacy.cookies.consent"}}">
-    <div class="cookie-banner-content"><span>{{.ConsentMessage}} - <a href="{{.ConsentPolicyURL}}">{{.ConsentPolicyText}}</a>{{if .ConsentShowPreferences}} · <a href="/server/preferences#privacy">{{.ConsentPreferencesText}}</a>{{end}}</span>
+    <div class="cookie-banner-content"><span>{{.ConsentMessage}} - <a href="{{path .ConsentPolicyURL}}">{{.ConsentPolicyText}}</a>{{if .ConsentShowPreferences}} · <a href="{{path "/server/preferences#privacy"}}">{{.ConsentPreferencesText}}</a>{{end}}</span>
       <div class="cookie-buttons">
-        <form method="post" action="/server/consent"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="choice" value="decline"><button type="submit">{{.ConsentDecline}}</button></form>
-        <form method="post" action="/server/consent"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="choice" value="accept"><button type="submit">{{.ConsentAccept}}</button></form>
+        <form method="post" action="{{path "/server/consent"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="choice" value="decline"><button type="submit">{{.ConsentDecline}}</button></form>
+        <form method="post" action="{{path "/server/consent"}}"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><input type="hidden" name="choice" value="accept"><button type="submit">{{.ConsentAccept}}</button></form>
       </div>
     </div>
   </aside>{{end}}

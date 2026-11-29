@@ -3,6 +3,12 @@ package database
 // serverCreateStatements contains all CREATE TABLE statements for server.db
 // Per AI.md PART 10: All tables use CREATE TABLE IF NOT EXISTS (idempotent)
 var serverCreateStatements = []string{
+	`CREATE TABLE IF NOT EXISTS server_state (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL,
+		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`,
+
 	`CREATE TABLE IF NOT EXISTS app_secrets (
 		name TEXT PRIMARY KEY,
 		value TEXT NOT NULL,
@@ -32,7 +38,6 @@ var serverCreateStatements = []string{
 		expires_at TEXT NOT NULL
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_contact_review_tokens_expires ON contact_review_tokens(expires_at)`,
-
 	`CREATE TABLE IF NOT EXISTS security_reports (
 		tracking_id TEXT PRIMARY KEY,
 		id_window INTEGER NOT NULL,
@@ -101,6 +106,7 @@ var serverCreateStatements = []string{
 		owner_id TEXT NOT NULL REFERENCES owners(id) ON DELETE CASCADE,
 		kind TEXT NOT NULL CHECK (kind IN ('primary', 'linked')),
 		name TEXT,
+		scope TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global')),
 		token_hash TEXT NOT NULL UNIQUE,
 		token_prefix TEXT NOT NULL,
 		token_last4 TEXT NOT NULL,
@@ -180,4 +186,7 @@ var serverCreateStatements = []string{
 var serverSchemaUpdates = []string{
 	// Version: add the previous-window value used by the sliding rate-limit counter.
 	`ALTER TABLE rate_limits ADD COLUMN prev_count INTEGER NOT NULL DEFAULT 0`,
+	// Version: persist the authorization scope for owner and linked tokens.
+	`ALTER TABLE api_tokens ADD COLUMN scope TEXT NOT NULL DEFAULT 'read-write' CHECK (scope IN ('read', 'read-write', 'global'))`,
+	`UPDATE api_tokens SET scope = 'global' WHERE kind = 'primary'`,
 }

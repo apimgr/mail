@@ -6,8 +6,12 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"path"
 	"strings"
+
+	"github.com/apimgr/mail/src/logger"
 )
 
 type csrfContextKey struct{}
@@ -20,7 +24,11 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 			s.handleNotFound(w, r)
 			return
 		}
-		if isBearerMCPRequest(r) {
+		if !s.csrfEnabled() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if isBearerMCPRequest(r) || strings.HasPrefix(r.URL.Path, "/server/tor/") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -36,14 +44,18 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if hasBearerAuthorization(r) || strings.EqualFold(r.Header.Get("Upgrade"), "websocket") || s.csrfPathExempt(r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := r.ParseForm(); err != nil {
-			writeCSRFError(w)
+			writeCSRFError(w, s.requestIP(r), r.URL.Path, "invalid_form")
 			return
 		}
 		cookie, err := r.Cookie(csrfCookieName)
 		if err != nil {
-			writeCSRFError(w)
+			writeCSRFError(w, s.requestIP(r), r.URL.Path, "missing_cookie")
 			return
 		}
 		submitted := r.Header.Get("X-CSRF-Token")
@@ -51,11 +63,36 @@ func (s *Server) csrfMiddleware(next http.Handler) http.Handler {
 			submitted = r.PostForm.Get("csrf_token")
 		}
 		if submitted == "" || len(cookie.Value) != len(submitted) || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(submitted)) != 1 {
-			writeCSRFError(w)
+			writeCSRFError(w, s.requestIP(r), r.URL.Path, "token_mismatch")
 			return
 		}
+		r = r.WithContext(context.WithValue(r.Context(), csrfContextKey{}, cookie.Value))
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) csrfEnabled() bool {
+	if s == nil || s.cfg == nil || s.cfg.Server.CSRF.Enabled == nil {
+		return true
+	}
+	return *s.cfg.Server.CSRF.Enabled
+}
+
+func (s *Server) csrfPathExempt(requestPath string) bool {
+	if s == nil || s.cfg == nil {
+		return false
+	}
+	for _, pattern := range s.cfg.Server.CSRF.ExemptPaths {
+		if matched, err := path.Match(pattern, requestPath); err == nil && matched {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBearerAuthorization(r *http.Request) bool {
+	value := strings.TrimSpace(r.Header.Get("Authorization"))
+	return len(value) > len("Bearer ") && strings.EqualFold(value[:len("Bearer ")], "Bearer ")
 }
 
 func isBearerMCPRequest(r *http.Request) bool {
@@ -99,9 +136,21 @@ func (s *Server) ensureCSRFToken(w http.ResponseWriter, r *http.Request) *http.R
 		Value:    token,
 		Path:     "/",
 		SameSite: http.SameSiteStrictMode,
-		Secure:   s.requestIsHTTPS(r),
+		Secure:   s.csrfCookieSecure(r),
 	})
 	return r.WithContext(context.WithValue(r.Context(), csrfContextKey{}, token))
+}
+
+func (s *Server) csrfCookieSecure(r *http.Request) bool {
+	if s != nil && s.cfg != nil {
+		switch strings.ToLower(strings.TrimSpace(s.cfg.Server.CSRF.Secure)) {
+		case "true":
+			return true
+		case "false":
+			return false
+		}
+	}
+	return s.requestIsHTTPS(r)
 }
 
 func csrfTokenFromContext(ctx context.Context) string {
@@ -109,7 +158,8 @@ func csrfTokenFromContext(ctx context.Context) string {
 	return token
 }
 
-func writeCSRFError(w http.ResponseWriter) {
+func writeCSRFError(w http.ResponseWriter, ip, endpoint, reason string) {
+	logger.Security(fmt.Sprintf("security.csrf_failure endpoint=%q reason=%q", endpoint, reason), ip)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusForbidden)

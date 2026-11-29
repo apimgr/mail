@@ -19,7 +19,7 @@ discovery endpoints use that prefix; API paths below are shown without it.
 |---|---|---|
 | `GET` | `/api/autodiscover`, `/api/v1` | Returns the standard JSON envelope with project/API versions, public origins, exposed overlay addresses, checksum-verified CLI release metadata, and the configured minimum CLI version. The request origin is first in `urls`; an onion request receives no clearnet origins. `/api/v1/` redirects to `/api/v1`. |
 | `GET` | `/cli/binaries/{project}-cli-{os}-{arch}` | Streams a published CLI binary only when its checksum matches `sha256.txt`; returns 404 for missing or invalid releases. Public by default; `cli.binary_download.require_auth: true` requires a Bearer token. |
-| `GET` | `/api/v1/server/healthz` | Returns the public health payload; HTTP 503 indicates unhealthy or maintenance state. It includes project/build/runtime metadata, feature states, cached checks, persisted aggregate request counts, and the in-flight request count. `version` matches the server's `--version`; `build.commit` is the short commit ID and `build.date` is the UTC build time. |
+| `GET` | `/api/v1/server/healthz` | Returns the public health payload; HTTP 503 indicates unhealthy or maintenance state. It includes project/build/runtime metadata, feature states (including `features.cache.fallback`), cached checks, persisted aggregate request counts, and the in-flight request count. Project title, tagline, and description come from `server.branding`; `version` matches the server's `--version`; `build.commit` is the short commit ID and `build.date` is the UTC build time. |
 | `GET` | `/api/v1/server/healthz.txt` | Returns the same health data as flat text; the `.txt` suffix overrides `Accept`. |
 | `GET` | `/api/v1/server/auth/check` | Machine-only token check. Requires one Bearer credential, returns `{ "kind": "operator" }` or `{ "kind": "owner" }`; invalid credentials return 401. Rate limited and never echoes the token. |
 | `GET` | `/api/v1/server/swagger` | Generates an OpenAPI JSON document from routes currently registered by the server, including protected routes with their authorization schemes. |
@@ -38,7 +38,7 @@ discovery endpoints use that prefix; API paths below are shown without it.
 | `GET` | `/api/v1/server/help/mcp` | Returns the request-resolved MCP endpoint and aliases, Bearer authentication note, live standard-token tool list, and configured Mail-specific guidance. |
 | `GET` | `/api/v1/server/terms` | Returns localized terms title, Markdown content, and configured/default format. |
 | `GET` | `/api/v1/server/preferences` | Returns the current browser theme, language, and empty app-specific preference map. |
-| `GET` | `/api/v1/server/preferences/sync` | Returns current preferences plus a shareable URL and short code. |
+| `GET` | `/api/v1/server/preferences/sync` | Returns current preferences plus a shareable URL and short code. The URL is absolute when a public hostname resolves and origin-relative otherwise. |
 | `GET` | `/api/v1/server/preferences/sync/import` | Applies valid theme/language values only when preference-cookie consent is enabled; otherwise reports `consent_required`. Returns `applied` and `ignored` arrays, including when empty. |
 | `POST` | `/api/v1/server/preferences` | Applies a partial theme/language update from JSON or form data. It accepts no consent controls or CSRF token; writes still require existing preference-cookie consent. |
 | `POST` | `/api/v1/server/preferences/tokens/primary` | Creates the initial owner and primary token and returns the secret once. A valid operator or owner Bearer token returns `409`; per-IP strict limiting returns `429` with `Retry-After`. |
@@ -75,8 +75,8 @@ discovery endpoints use that prefix; API paths below are shown without it.
 | `POST` | `/api/v1/queue/{id}/flush`, `/hold`, `/release` | Requests one fixed Postfix queue operation. Requires the operator Bearer token; hold/release require suitable Postfix process permissions. |
 | `DELETE` | `/api/v1/queue/{id}` | Deletes a queued message using `postsuper`. Requires the operator Bearer token and suitable process permissions. |
 | `POST` | `/api/v1/queue/flush-all` | Requests Postfix delivery for the queue. Requires the operator Bearer token. |
-| `GET` | `/api/v1/stats/delivery` | Returns delivery-log counts grouped by recorded status. Requires the operator Bearer token. |
-| `GET` | `/api/v1/stats/spam` | Returns aggregate spam and virus detections. Requires the operator Bearer token. |
+| `GET` | `/api/v1/stats/delivery` | Accepts `period=24h`, `7d`, `30d`, `90d`, or `365d` (default `30d`); returns delivery-log counts grouped by recorded status and the UTC start time. Requires the operator Bearer token. |
+| `GET` | `/api/v1/stats/spam` | Accepts the same `period` values (default `30d`); returns spam/virus counts, aggregation granularity, and the UTC start time. Requires the operator Bearer token. |
 | `GET` | `/api/v1/stats/queue` | Returns `queued_messages`, `queued_size_bytes`, and `by_state` for messages still queued that arrived within the requested `period` (`24h`, `7d`, `30d`, `90d`, or `365d`; defaults to `30d`). `since` identifies the UTC start time. Requires the operator Bearer token. |
 | `GET` | `/api/v1/logs/{component}` | Lists sanitized log entries for `server`, `error`, `access`, `audit`, `security`, or `debug`. Requires operator Bearer authorization. |
 | `GET` | `/api/v1/services` | Lists supported mail components with detected status; operator Bearer authorization is required. |
@@ -127,6 +127,10 @@ Public discovery resources include `/robots.txt`, `/sitemap.xml`, `/feed.xml`,
 `/rss.xml`, `/.well-known/security.txt`, `/.well-known/llms.txt`, and
 `/llms.txt`. They accept `GET` and `HEAD` only. Preference sync responses are
 not cacheable and never include consent or credential cookies in an export.
+The sync URL is absolute when request, proxy, `DOMAIN`, hostname, or public-IP
+resolution provides a public host. If none resolves, the API returns an
+origin-relative sync URL; configure `DOMAIN` or trusted proxy host headers to
+produce an absolute share link.
 
 CLI release files are operator-provisioned in `{data_dir}/cli` (or the
 `cli.binary_download.dir` override). The server publishes only platform files
@@ -181,9 +185,12 @@ limits from 1 through 250. The schema does not yet cover all public server
 reads or future mail routes. The GraphiQL page is
 `/server/docs/graphql`; enter `Authorization: Bearer <operator-token>` in its
 header editor. The header editor does not persist headers. Without JavaScript,
-the page links to the plain GraphQL endpoint. Health checks do not yet probe
-the mail daemons. Tor hidden-service management is implemented; I2P and GeoIP
-providers remain unavailable.
+the page links to the plain GraphQL endpoint. Health checks do not probe mail
+daemons. Tor starts an isolated hidden-service process when its binary is
+available. I2P is enabled by default in application containers and supports a
+managed `i2pd` process or configured SAM bridge. Health reports overlay lifecycle
+state, and public hostnames are included only when the matching `expose` setting
+is enabled. GeoIP providers are unavailable.
 Do not treat this development API as a stable production contract.
 
 Swagger UI is available at `/server/docs/swagger` and loads the OpenAPI document

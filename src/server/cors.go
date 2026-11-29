@@ -48,6 +48,12 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) corsOrigins(r *http.Request) ([]string, bool) {
+	if s.isI2PRequest(r) {
+		return []string{"http://" + s.i2pManager.Address()}, false
+	}
+	if s.isTorRequest(r) {
+		return []string{"http://" + s.torManager.OnionAddress()}, false
+	}
 	configured := s.cfg.Server.CORS.AllowedOrigins
 	if len(configured) == 1 && configured[0] == "" {
 		return nil, true

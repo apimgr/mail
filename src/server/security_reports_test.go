@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,6 +83,25 @@ func TestEncryptSecurityReportBodyUsesActivePGPKeyAndAESFallback(t *testing.T) {
 	}
 	if _, _, _, err := server.encryptSecurityReportBody(body); err == nil {
 		t.Fatal("PGP report encryption accepted a public key that mismatched active metadata")
+	}
+}
+
+func TestSecurityMaintainerRecipientUsesSecurityRoleAndAdminSummaryFallback(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.FQDN = "mail.example.test"
+	cfg.Server.Contact.Security.Email = "security@{fqdn}"
+	cfg.Server.Contact.Admin.Email = "admin@example.test"
+	s := &Server{cfg: cfg}
+	if recipient, fullReport := s.securityMaintainerRecipient(); recipient != "security@mail.example.test" || !fullReport {
+		t.Fatalf("security recipient = %q, fullReport=%t", recipient, fullReport)
+	}
+	cfg.Server.Contact.Security.Email = ""
+	if recipient, fullReport := s.securityMaintainerRecipient(); recipient != "admin@example.test" || fullReport {
+		t.Fatalf("admin fallback = %q, fullReport=%t", recipient, fullReport)
+	}
+	cfg.Server.Contact.Admin.Email = "invalid recipient"
+	if recipient, fullReport := s.securityMaintainerRecipient(); recipient != "" || fullReport {
+		t.Fatalf("invalid fallback recipient = %q, fullReport=%t", recipient, fullReport)
 	}
 }
 
@@ -246,23 +267,72 @@ func TestSecurityIDAcceptsCurrentAndPreviousWindow(t *testing.T) {
 func TestSecuritySignedTokenPurposeExpiryAndTampering(t *testing.T) {
 	secret := []byte(strings.Repeat("k", 32))
 	now := time.Unix(1_800_000_000, 0).UTC()
-	token, err := securityToken(secret, signedSecurityToken{Purpose: "contact-form", Nonce: "nonce", ExpiresAt: now.Add(time.Minute).Unix()})
+	token, err := securityToken(secret, signedSecurityToken{Purpose: "contact-review", Nonce: "nonce", ExpiresAt: now.Add(time.Minute).Unix()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := parseSecurityToken(secret, token, "contact-form", now); err != nil {
+	if _, err := parseSecurityToken(secret, token, "contact-review", now); err != nil {
 		t.Fatalf("valid token rejected: %v", err)
 	}
-	if _, err := parseSecurityToken(secret, token, "contact-review", now); err == nil {
+	if _, err := parseSecurityToken(secret, token, "contact-form", now); err == nil {
 		t.Fatal("token accepted for a different purpose")
 	}
-	if _, err := parseSecurityToken(secret, token, "contact-form", now.Add(2*time.Minute)); err == nil {
+	if _, err := parseSecurityToken(secret, token, "contact-review", now.Add(2*time.Minute)); err == nil {
 		t.Fatal("expired token accepted")
 	}
 	parts := strings.Split(token, ".")
 	parts[1] = strings.Repeat("A", len(parts[1]))
-	if _, err := parseSecurityToken(secret, strings.Join(parts, "."), "contact-form", now); err == nil {
+	if _, err := parseSecurityToken(secret, strings.Join(parts, "."), "contact-review", now); err == nil {
 		t.Fatal("tampered token accepted")
+	}
+}
+
+func TestContactFormNonceIsSingleUseAndExpires(t *testing.T) {
+	secret := []byte(strings.Repeat("s", 32))
+	now := time.Unix(1_800_000_000, 0).UTC()
+	token, err := issueContactFormToken(secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{}
+	if err := s.consumeContactFormToken(secret, token, now.Add(2*time.Second), 3*time.Second, 12*time.Hour); err == nil {
+		t.Fatal("contact form token passed the minimum fill time")
+	}
+	if err := s.consumeContactFormToken(secret, token, now.Add(3*time.Second), 3*time.Second, 12*time.Hour); err != nil {
+		t.Fatalf("valid contact form token failed: %v", err)
+	}
+	if err := s.consumeContactFormToken(secret, token, now.Add(4*time.Second), 3*time.Second, 12*time.Hour); err == nil {
+		t.Fatal("contact form nonce was accepted more than once")
+	}
+	expired, err := issueContactFormToken(secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.consumeContactFormToken(secret, expired, now.Add(2*time.Minute), 3*time.Second, time.Minute); err == nil {
+		t.Fatal("expired contact form nonce was accepted")
+	}
+}
+
+func TestSecuritySignedTokenAcceptsMaximumResearcherKey(t *testing.T) {
+	secret := []byte(strings.Repeat("k", 32))
+	now := time.Unix(1_800_000_000, 0).UTC()
+	key := strings.Repeat("A", maxResearcherPGPKeyBytes)
+	token, err := securityToken(secret, signedSecurityToken{
+		Purpose: "contact-review", Nonce: "nonce", ExpiresAt: now.Add(time.Minute).Unix(),
+		Review: &securityReportReview{Report: securityReportPayload{ResearcherGPG: key}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(token) > maxSecurityTokenBytes {
+		t.Fatalf("maximum researcher key produced oversized review token: %d bytes", len(token))
+	}
+	parsed, err := parseSecurityToken(secret, token, "contact-review", now)
+	if err != nil {
+		t.Fatalf("review token containing maximum researcher key was rejected: %v", err)
+	}
+	if parsed.Review == nil || parsed.Review.Report.ResearcherGPG != key {
+		t.Fatal("researcher key was not preserved in the review token")
 	}
 }
 
@@ -330,6 +400,49 @@ func TestSecurityReportValidationRejectsInvalidFieldsAndAcceptsOptionalInputs(t 
 	}
 }
 
+func TestResolveResearcherPGPKeyValidatesInlineAndHTTPSKeys(t *testing.T) {
+	public, _, _, _, err := commonsecurity.GeneratePGPKey("Researcher <researcher@example.test>", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inline, err := resolveResearcherPGPKeyWithClient(context.Background(), string(public), nil)
+	if err != nil || !bytes.Equal(inline, public) {
+		t.Fatalf("inline researcher key = %q, err %v", inline, err)
+	}
+	client := &http.Client{Transport: roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Scheme != "https" || request.Header.Get("Accept") == "" {
+			t.Fatalf("key fetch request = %#v", request)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(public)), Header: make(http.Header)}, nil
+	})}
+	fetched, err := resolveResearcherPGPKeyWithClient(context.Background(), "https://keys.example.org/researcher.asc", client)
+	if err != nil || !bytes.Equal(fetched, public) {
+		t.Fatalf("fetched researcher key = %q, err %v", fetched, err)
+	}
+	if _, err := resolveResearcherPGPKeyWithClient(context.Background(), "http://keys.example.test/researcher.asc", client); err == nil {
+		t.Fatal("accepted an insecure researcher key URL")
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return fn(request)
+}
+
+func TestSafeResearcherPGPFetchIP(t *testing.T) {
+	for _, value := range []string{"127.0.0.1", "10.0.0.1", "192.168.1.1", "169.254.1.2", "100.64.0.1", "192.0.2.1", "2001:db8::1", "::1", "fd00::1"} {
+		if safeResearcherPGPFetchIP(netip.MustParseAddr(value)) {
+			t.Errorf("safeResearcherPGPFetchIP(%s) = true; want false", value)
+		}
+	}
+	for _, value := range []string{"1.1.1.1", "2606:4700:4700::1111"} {
+		if !safeResearcherPGPFetchIP(netip.MustParseAddr(value)) {
+			t.Errorf("safeResearcherPGPFetchIP(%s) = false; want true", value)
+		}
+	}
+}
+
 func TestSecurityReportDescriptorsPublishEnumsAndConditionalFields(t *testing.T) {
 	fields := securityReportFieldDescriptors()
 	byName := make(map[string]map[string]any, len(fields))
@@ -347,14 +460,14 @@ func TestSecurityReportDescriptorsPublishEnumsAndConditionalFields(t *testing.T)
 	}
 }
 
-func TestSecurityReceiptIsSkippedWhenResearcherRequestsPGP(t *testing.T) {
+func TestSecurityReceiptIsAllowedWithOrWithoutResearcherPGP(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		report securityReportPayload
 		want   bool
 	}{
 		{name: "email without PGP key", report: securityReportPayload{Email: "researcher@example.test"}, want: true},
-		{name: "email with PGP key", report: securityReportPayload{Email: "researcher@example.test", ResearcherGPG: "key"}},
+		{name: "email with PGP key", report: securityReportPayload{Email: "researcher@example.test", ResearcherGPG: "key"}, want: true},
 		{name: "missing email", report: securityReportPayload{ResearcherGPG: "key"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -362,6 +475,28 @@ func TestSecurityReceiptIsSkippedWhenResearcherRequestsPGP(t *testing.T) {
 				t.Fatalf("shouldSendSecurityReceipt() = %t, want %t", got, test.want)
 			}
 		})
+	}
+}
+
+func TestSecurityAcknowledgementEncryptsTrackingIDAndStatusURLForResearcher(t *testing.T) {
+	trackingID := "sec_0123456789abcdef"
+	statusURL := "https://mail.example.test/server/security/report/" + trackingID + "?token=one-time"
+	templateName, plainValues, err := securityAcknowledgementMessage(trackingID, statusURL, "")
+	if err != nil || templateName != "security_report_received" || plainValues["tracking_id"] != trackingID || plainValues["status_url"] != statusURL {
+		t.Fatalf("plaintext acknowledgement = %q, %#v, %v", templateName, plainValues, err)
+	}
+	public, private, _, _, err := commonsecurity.GeneratePGPKey("Researcher <researcher@example.test>", time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	templateName, encryptedValues, err := securityAcknowledgementMessage(trackingID, statusURL, string(public))
+	if err != nil || templateName != "security_report_received_pgp" {
+		t.Fatalf("PGP acknowledgement template = %q, err %v", templateName, err)
+	}
+	decrypted, err := commonsecurity.DecryptPGPMessage(private, []byte(encryptedValues["notice"]))
+	want := "We received your security report.\n\nTracking ID: " + trackingID + "\nStatus: " + statusURL
+	if err != nil || string(decrypted) != want {
+		t.Fatalf("decrypted PGP acknowledgement = %q, err %v", decrypted, err)
 	}
 }
 

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -28,10 +29,12 @@ import (
 	"github.com/apimgr/mail/src/database"
 	"github.com/apimgr/mail/src/email"
 	mailgraphql "github.com/apimgr/mail/src/graphql"
+	i2pservice "github.com/apimgr/mail/src/i2p"
 	"github.com/apimgr/mail/src/logger"
 	"github.com/apimgr/mail/src/mailservice"
 	"github.com/apimgr/mail/src/paths"
 	"github.com/apimgr/mail/src/scheduler"
+	torservice "github.com/apimgr/mail/src/tor"
 )
 
 // Server represents the HTTP server
@@ -47,15 +50,28 @@ type Server struct {
 	shutdownOnce      sync.Once
 	pages             *pageRenderer
 	contentWarnings   sync.Map
+	cliCatalogMu      sync.Mutex
+	cliCatalogDir     string
+	cliCatalogStamp   string
+	cliCatalog        map[string]map[string]string
 	appPaths          *paths.Paths
 	scheduler         *scheduler.Scheduler
 	stats             *requestStats
 	limiter           *rateLimiter
+	rateLimitSecret   []byte
+	trustedProxyMu    sync.Mutex
+	trustedProxyDNS   []netip.Prefix
+	trustedProxyUntil time.Time
+	trustedProxyBusy  bool
 	operatorTokenHash [32]byte
+	contactFormMu     sync.Mutex
+	contactFormNonces map[string]int64
 	statsStop         chan struct{}
 	statsDone         chan struct{}
 	healthChecks      *healthCheckCache
 	mailQueue         mailservice.QueueManager
+	torManager        *torservice.Manager
+	i2pManager        *i2pservice.Manager
 	graphqlSchema     *mailgraphql.Schema
 	startedAt         time.Time
 }
@@ -63,41 +79,182 @@ type Server struct {
 var ipv6FallbackWarning sync.Once
 
 func (s *Server) requestIsHTTPS(r *http.Request) bool {
+	if s.isI2PRequest(r) {
+		return false
+	}
+	if s.isTorRequest(r) {
+		return true
+	}
 	if r.TLS != nil {
 		return true
 	}
 	if !s.isTrustedProxy(r) {
 		return false
 	}
-	proto := strings.ToLower(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]))
-	if proto == "" && strings.EqualFold(r.Header.Get("X-Forwarded-Ssl"), "on") {
+	proto := strings.ToLower(firstHeaderValue(r.Header.Get("X-Forwarded-Proto")))
+	if proto == "" && strings.EqualFold(firstHeaderValue(r.Header.Get("X-Forwarded-Ssl")), "on") {
 		proto = "https"
 	}
 	if proto == "" {
-		proto = strings.ToLower(r.Header.Get("X-Url-Scheme"))
+		proto = strings.ToLower(firstHeaderValue(r.Header.Get("X-Url-Scheme")))
+	}
+	if proto == "" && strings.EqualFold(firstHeaderValue(r.Header.Get("Front-End-Https")), "on") {
+		proto = "https"
 	}
 	return proto == "https"
 }
 
+func (s *Server) isTorRequest(r *http.Request) bool {
+	if s == nil || s.torManager == nil || r == nil {
+		return false
+	}
+	onion := s.torManager.OnionAddress()
+	if onion == "" {
+		return false
+	}
+	host := strings.TrimSpace(r.Host)
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		host = parsedHost
+	}
+	return strings.EqualFold(strings.TrimSuffix(host, "."), onion)
+}
+
+func (s *Server) isI2PRequest(r *http.Request) bool {
+	if s == nil || s.i2pManager == nil || r == nil {
+		return false
+	}
+	address := s.i2pManager.Address()
+	if address == "" {
+		return false
+	}
+	host := strings.TrimSpace(r.Host)
+	if parsedHost, _, err := net.SplitHostPort(host); err == nil {
+		host = parsedHost
+	}
+	return strings.EqualFold(strings.TrimSuffix(host, "."), address)
+}
+
 func (s *Server) isTrustedProxy(r *http.Request) bool {
-	peer, err := netip.ParseAddr(strings.Split(r.RemoteAddr, ":")[0])
+	if s == nil || s.cfg == nil || r == nil {
+		return false
+	}
+	return s.isTrustedProxyAddress(remotePeerAddress(r.RemoteAddr))
+}
+
+func (s *Server) isTrustedProxyAddress(peer netip.Addr) bool {
+	if s == nil || s.cfg == nil {
+		return false
+	}
+	if !peer.IsValid() {
+		return false
+	}
+	peer = peer.Unmap()
+	if alwaysTrustedProxy(peer) || listenNetworkContains(s.cfg.Server.Address, peer) {
+		return true
+	}
+	for _, entry := range s.cfg.Server.TrustedProxies.Additional {
+		if trustedProxyEntryContains(entry, peer) {
+			return true
+		}
+	}
+	for _, prefix := range s.trustedProxyDNSPrefixes() {
+		if prefix.Contains(peer) {
+			return true
+		}
+	}
+	return false
+}
+
+func remotePeerAddress(remoteAddr string) netip.Addr {
+	host, _, err := net.SplitHostPort(remoteAddr)
 	if err != nil {
-		if host, _, e := net.SplitHostPort(r.RemoteAddr); e == nil {
-			peer, _ = netip.ParseAddr(host)
+		host = strings.Trim(remoteAddr, "[]")
+	}
+	peer, _ := netip.ParseAddr(host)
+	return peer
+}
+
+func alwaysTrustedProxy(peer netip.Addr) bool {
+	for _, value := range []string{"127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "169.254.0.0/16", "fe80::/10"} {
+		if netip.MustParsePrefix(value).Contains(peer) {
+			return true
 		}
 	}
-	trusted := false
-	for _, entry := range s.cfg.Server.TrustedProxies {
-		if prefix, e := netip.ParsePrefix(entry); e == nil && peer.IsValid() && prefix.Contains(peer) {
-			trusted = true
-			break
+	return false
+}
+
+func listenNetworkContains(listenAddress string, peer netip.Addr) bool {
+	listenAddress = strings.TrimSpace(strings.Trim(listenAddress, "[]"))
+	if host, _, err := net.SplitHostPort(listenAddress); err == nil {
+		listenAddress = host
+	}
+	listen, err := netip.ParseAddr(listenAddress)
+	if err != nil || listen.IsUnspecified() || listen.Is4In6() != peer.Is4In6() {
+		return false
+	}
+	bits := 64
+	if listen.Is4() {
+		bits = 24
+	}
+	return netip.PrefixFrom(listen, bits).Contains(peer)
+}
+
+func trustedProxyEntryContains(entry string, peer netip.Addr) bool {
+	entry = strings.TrimSpace(entry)
+	if prefix, err := netip.ParsePrefix(entry); err == nil {
+		return prefix.Contains(peer)
+	}
+	if address, err := netip.ParseAddr(entry); err == nil {
+		return address.Unmap() == peer
+	}
+	return false
+}
+
+func (s *Server) trustedProxyDNSPrefixes() []netip.Prefix {
+	now := time.Now()
+	s.trustedProxyMu.Lock()
+	if now.Before(s.trustedProxyUntil) || s.trustedProxyBusy {
+		entries := append([]netip.Prefix(nil), s.trustedProxyDNS...)
+		s.trustedProxyMu.Unlock()
+		return entries
+	}
+	s.trustedProxyBusy = true
+	s.trustedProxyUntil = now.Add(5 * time.Minute)
+	entries := append([]netip.Prefix(nil), s.trustedProxyDNS...)
+	s.trustedProxyMu.Unlock()
+	go s.refreshTrustedProxyDNS(context.Background())
+	return entries
+}
+
+func (s *Server) refreshTrustedProxyDNS(ctx context.Context) {
+	entries := make([]netip.Prefix, 0)
+	for _, entry := range s.cfg.Server.TrustedProxies.Additional {
+		entry = strings.TrimSpace(entry)
+		if _, err := netip.ParsePrefix(entry); err == nil {
+			continue
 		}
-		if addr, e := netip.ParseAddr(entry); e == nil && peer.IsValid() && addr == peer {
-			trusted = true
-			break
+		if _, err := netip.ParseAddr(entry); err == nil {
+			continue
+		}
+		lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		addresses, err := net.DefaultResolver.LookupNetIP(lookupCtx, "ip", entry)
+		cancel()
+		if err != nil {
+			continue
+		}
+		for _, address := range addresses {
+			address = address.Unmap()
+			bits := 128
+			if address.Is4() {
+				bits = 32
+			}
+			entries = append(entries, netip.PrefixFrom(address, bits))
 		}
 	}
-	return trusted
+	s.trustedProxyMu.Lock()
+	s.trustedProxyDNS = entries
+	s.trustedProxyBusy = false
+	s.trustedProxyMu.Unlock()
 }
 
 // New creates a new server instance
@@ -119,6 +276,11 @@ func New(cfg *config.Config, db *database.DB, buildDates ...string) *Server {
 		mailQueue:         mailservice.PostfixQueue{},
 		limiter:           newRateLimiter(nil),
 	}
+	s.rateLimitSecret = make([]byte, 32)
+	if _, err := rand.Read(s.rateLimitSecret); err != nil {
+		log.Printf("[ERROR] Unable to initialize in-memory rate-limit key: %v", err)
+		s.rateLimitSecret = nil
+	}
 	if cfg != nil {
 		s.operatorTokenHash = sha256.Sum256([]byte(cfg.Server.Token))
 	}
@@ -128,6 +290,12 @@ func New(cfg *config.Config, db *database.DB, buildDates ...string) *Server {
 		log.Printf("GraphQL schema initialization failed: %v", graphqlErr)
 	}
 	if db != nil && db.ServerDB != nil {
+		secret, err := db.GeneratedSecret(context.Background(), "installation_secret")
+		if err != nil {
+			log.Printf("[WARN] Unable to load installation secret for rate-limit keys: %v", err)
+		} else {
+			s.rateLimitSecret = secret
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		initial, err := db.LoadRequestStats(ctx, time.Now())
 		cancel()
@@ -150,17 +318,48 @@ func New(cfg *config.Config, db *database.DB, buildDates ...string) *Server {
 
 	// Setup routes
 	s.setupRoutes()
+	s.cliVersions()
+	if cfg != nil {
+		s.torManager = torservice.New(cfg.Server.Tor, s.appPaths, s.Handler())
+		s.i2pManager = i2pservice.New(cfg.Server.I2P, s.appPaths, s.Handler())
+	}
 
 	return s
 }
 
 func (s *Server) SetScheduler(value *scheduler.Scheduler) {
 	s.scheduler = value
+	if value != nil && s.cfg != nil && s.cfg.Server.I2P.Enabled && s.i2pManager != nil {
+		if err := value.SetI2PHealthHandler(func(context.Context) error {
+			status := s.i2pManager.Status()
+			switch status.State {
+			case "error", "no_provider":
+				s.i2pManager.Restart()
+			}
+			return nil
+		}); err != nil {
+			logger.Warnf("Unable to register I2P health task: %v", err)
+		}
+	}
 	s.refreshHealthChecks()
 }
 
 // SetMailer provides the configured mail transport to public contact flows.
 func (s *Server) SetMailer(value *email.Mailer) { s.mailer = value }
+
+func (s *Server) WaitTorAddress(ctx context.Context) string {
+	if s == nil || s.torManager == nil {
+		return ""
+	}
+	return s.torManager.WaitOnionAddress(ctx)
+}
+
+func (s *Server) WaitI2PAddress(ctx context.Context) string {
+	if s == nil || s.i2pManager == nil {
+		return ""
+	}
+	return s.i2pManager.WaitAddress(ctx)
+}
 
 func (s *Server) refreshHealthChecks() {
 	schedRunning := s.scheduler != nil && s.scheduler.IsRunning()
@@ -175,6 +374,8 @@ func (s *Server) Handler() http.Handler {
 // setupMiddleware configures middleware stack
 // URL normalization is first in the router middleware chain.
 func (s *Server) setupMiddleware() {
+	s.router.Use(s.basePathMiddleware)
+	s.router.Use(s.onionLocationMiddleware)
 	s.router.Use(s.urlNormalizeMiddleware)
 	s.router.Use(middleware.RequestID)
 	s.router.Use(pathSecurityMiddleware)
@@ -188,9 +389,124 @@ func (s *Server) setupMiddleware() {
 	s.router.Use(middleware.Timeout(60 * time.Second))
 }
 
+func (s *Server) basePathMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		prefix := s.requestBasePath(r)
+		r = r.WithContext(context.WithValue(r.Context(), basePathContextKey{}, prefix))
+		if prefix != "" && (r.URL.Path == prefix || strings.HasPrefix(r.URL.Path, prefix+"/")) {
+			r = r.Clone(r.Context())
+			requestURL := *r.URL
+			requestURL.Path = strings.TrimPrefix(requestURL.Path, prefix)
+			if requestURL.Path == "" {
+				requestURL.Path = "/"
+			}
+			requestURL.RawPath = ""
+			r.URL = &requestURL
+		}
+		next.ServeHTTP(&basePathWriter{ResponseWriter: w, prefix: prefix}, r)
+	})
+}
+
+type basePathContextKey struct{}
+
+type basePathWriter struct {
+	http.ResponseWriter
+	prefix string
+	wrote  bool
+}
+
+func (w *basePathWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *basePathWriter) WriteHeader(status int) {
+	if w.wrote {
+		return
+	}
+	w.wrote = true
+	location := w.Header().Get("Location")
+	if strings.HasPrefix(location, "/") && !strings.HasPrefix(location, "//") {
+		w.Header().Set("Location", prefixURLPath(w.prefix, location))
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *basePathWriter) Write(data []byte) (int, error) {
+	if !w.wrote {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (s *Server) onionLocationMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.isTorRequest(r) || s.cfg == nil || s.torManager == nil || !s.cfg.Server.Tor.Expose {
+			next.ServeHTTP(w, r)
+			return
+		}
+		address := s.torManager.OnionAddress()
+		if address == "" || !topLevelHTMLNavigation(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		next.ServeHTTP(&onionLocationWriter{ResponseWriter: w, onionURL: buildOnionURL(r, address, s.requestBasePath(r))}, r)
+	})
+}
+
+func buildOnionURL(r *http.Request, address string, basePaths ...string) string {
+	basePath := ""
+	if len(basePaths) > 0 {
+		basePath = basePaths[0]
+	}
+	rawPath := r.URL.RawPath
+	if rawPath != "" {
+		rawPath = prefixURLPath(basePath, rawPath)
+	}
+	return (&url.URL{Scheme: "http", Host: address, Path: prefixURLPath(basePath, r.URL.Path), RawPath: rawPath, RawQuery: r.URL.RawQuery}).String()
+}
+
+func topLevelHTMLNavigation(r *http.Request) bool {
+	return r.Method == http.MethodGet &&
+		strings.EqualFold(r.Header.Get("Sec-Fetch-Mode"), "navigate") &&
+		strings.EqualFold(r.Header.Get("Sec-Fetch-Dest"), "document") &&
+		strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/html")
+}
+
+type onionLocationWriter struct {
+	http.ResponseWriter
+	onionURL string
+	wrote    bool
+}
+
+func (w *onionLocationWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *onionLocationWriter) WriteHeader(status int) {
+	if w.wrote {
+		return
+	}
+	w.wrote = true
+	if status >= http.StatusOK && status < http.StatusMultipleChoices &&
+		strings.HasPrefix(strings.ToLower(w.Header().Get("Content-Type")), "text/html") {
+		w.Header().Set("Onion-Location", w.onionURL)
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *onionLocationWriter) Write(data []byte) (int, error) {
+	if !w.wrote {
+		if w.Header().Get("Content-Type") == "" {
+			w.Header().Set("Content-Type", http.DetectContentType(data))
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(data)
+}
+
 func (s *Server) urlNormalizeMiddleware(next http.Handler) http.Handler {
 	normalized := urlNormalizeMiddleware(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == api.APIBasePath() && r.Method == http.MethodGet {
+			s.handleAutodiscover(w, r)
+			return
+		}
 		if r.URL.Path == "/debug" || strings.HasPrefix(r.URL.Path, "/debug/") {
 			if s.cfg == nil || !s.cfg.Server.Debug {
 				securityHeadersMiddleware(http.HandlerFunc(s.handleNotFound)).ServeHTTP(w, r)
@@ -239,7 +555,11 @@ func (s *Server) requestLoggingMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		remoteIP := r.RemoteAddr
-		if host, _, err := net.SplitHostPort(remoteIP); err == nil {
+		if s.isTorRequest(r) {
+			remoteIP = s.requestIP(r)
+		} else if s.isI2PRequest(r) {
+			remoteIP = "i2p"
+		} else if host, _, err := net.SplitHostPort(remoteIP); err == nil {
 			remoteIP = host
 		}
 		requestURL := redactedLogURL(r.URL).RequestURI()
@@ -341,6 +661,9 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 // Per AI.md PART 14: All API routes must be versioned
 func (s *Server) setupRoutes() {
 	s.registerPages()
+	s.router.Handle("/server/tor/*", http.HandlerFunc(s.handleTorControl))
+	s.router.Get("/api/autodiscover", s.handleAutodiscover)
+	s.router.Get("/cli/binaries/{binary}", s.handleCLIBinaryDownload)
 	s.router.Handle("/.well-known/*", http.HandlerFunc(s.handleWellKnown))
 	s.router.Handle("/robots.txt", http.HandlerFunc(s.handleRobots))
 	s.router.Handle("/sitemap.xml", http.HandlerFunc(s.handleSitemap))
@@ -423,20 +746,17 @@ func (s *Server) handleServiceAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) requestIP(r *http.Request) string {
-	peer := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(peer); err == nil {
-		peer = host
+	if r == nil {
+		return ""
 	}
-	if s.isTrustedProxy(r) {
-		forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0])
-		if ip := net.ParseIP(forwarded); ip != nil {
-			return ip.String()
-		}
+	if strings.HasPrefix(r.RemoteAddr, "tor:") {
+		return r.RemoteAddr
 	}
-	if ip := net.ParseIP(peer); ip != nil {
-		return ip.String()
+	address := s.resolveClientIP(r)
+	if !address.IsValid() {
+		return ""
 	}
-	return ""
+	return address.String()
 }
 
 // Start starts the HTTP server
@@ -489,6 +809,12 @@ func (s *Server) StartWithListener(listener net.Listener) error {
 			s.serveErr <- err
 		}
 	}()
+	if s.torManager != nil {
+		s.torManager.Start()
+	}
+	if s.i2pManager != nil {
+		s.i2pManager.Start()
+	}
 	return nil
 }
 
@@ -496,13 +822,22 @@ func (s *Server) StartWithListener(listener net.Listener) error {
 // Per AI.md PART 8: Graceful shutdown on SIGTERM/SIGINT
 func (s *Server) Shutdown(ctx context.Context) error {
 	log.Println("[INFO] Shutting down HTTP server...")
-	if s.httpServer == nil {
-		return nil
-	}
-	if err := s.httpServer.Shutdown(ctx); err != nil {
-		return fmt.Errorf("HTTP server shutdown failed: %w", err)
+	if s.httpServer != nil {
+		if err := s.httpServer.Shutdown(ctx); err != nil {
+			return fmt.Errorf("HTTP server shutdown failed: %w", err)
+		}
 	}
 	s.stopRequestStatsFlusher(ctx)
+	if s.torManager != nil {
+		if err := s.torManager.Close(); err != nil {
+			return fmt.Errorf("tor shutdown failed: %w", err)
+		}
+	}
+	if s.i2pManager != nil {
+		if err := s.i2pManager.Close(); err != nil {
+			return fmt.Errorf("i2p shutdown failed: %w", err)
+		}
+	}
 
 	log.Println("[INFO] HTTP server stopped")
 	return nil

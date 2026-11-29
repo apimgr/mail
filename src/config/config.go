@@ -7,7 +7,9 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +18,7 @@ import (
 
 	"github.com/apimgr/mail/src/common/i18n"
 	"github.com/apimgr/mail/src/common/security"
+	"github.com/apimgr/mail/src/paths"
 )
 
 // Config represents the complete server configuration
@@ -25,6 +28,18 @@ type Config struct {
 	SSL      SSLConfig      `yaml:"ssl"`
 	Email    EmailConfig    `yaml:"email"`
 	Web      WebConfig      `yaml:"web"`
+	CLI      CLIConfig      `yaml:"cli"`
+}
+
+// CLIConfig controls distribution of operator-provisioned CLI release files.
+type CLIConfig struct {
+	BinaryDownload CLIBinaryDownloadConfig `yaml:"binary_download"`
+}
+
+// CLIBinaryDownloadConfig controls the public CLI download directory and access policy.
+type CLIBinaryDownloadConfig struct {
+	Dir         string `yaml:"dir"`
+	RequireAuth bool   `yaml:"require_auth"`
 }
 
 type PrivacyServiceConfig struct {
@@ -40,8 +55,15 @@ type HelpPageConfig struct {
 }
 
 type NotificationConfig struct {
-	WebUI WebUINotificationConfig `yaml:"webui"`
-	Email EmailNotificationConfig `yaml:"email"`
+	WebUI   WebUINotificationConfig   `yaml:"webui"`
+	Email   EmailNotificationConfig   `yaml:"email"`
+	DiskLow DiskLowNotificationConfig `yaml:"disk_low"`
+}
+
+type DiskLowNotificationConfig struct {
+	Enabled          bool   `yaml:"enabled"`
+	ThresholdPercent int    `yaml:"threshold_percent"`
+	Repeat           string `yaml:"repeat"`
 }
 
 type WebUINotificationConfig struct {
@@ -84,7 +106,6 @@ type EmailNotificationEvents struct {
 	UpdateInstalled  bool `yaml:"update_installed"`
 	UpdateFailed     bool `yaml:"update_failed"`
 	UpdateStaged     bool `yaml:"update_staged"`
-	DiskLow          bool `yaml:"disk_low"`
 	DatabaseError    bool `yaml:"database_error"`
 }
 
@@ -170,6 +191,7 @@ type ServerConfig struct {
 	PIDFile   bool           `yaml:"pidfile"`
 	Daemonize bool           `yaml:"daemonize"`
 	FQDN      string         `yaml:"fqdn"`
+	BaseURL   string         `yaml:"baseurl"`
 	AdminPath string         `yaml:"admin_path"`
 	Database  DatabaseConfig `yaml:"database"`
 	SSL       SSLConfig      `yaml:"ssl"`
@@ -181,19 +203,22 @@ type ServerConfig struct {
 			RetentionDays int `yaml:"retention_days"`
 		} `yaml:"reports"`
 	} `yaml:"security"`
-	SetupToken     string          `yaml:"setup_token"`
-	Maintenance    bool            `yaml:"maintenance"`
-	Debug          bool            `yaml:"debug"`
-	Mode           string          `yaml:"mode"`
-	Logs           LogsConfig      `yaml:"logs"`
-	Scheduler      SchedulerConfig `yaml:"scheduler"`
-	Update         UpdateConfig    `yaml:"update"`
-	TrustedProxies []string        `yaml:"trusted_proxies"`
+	SetupToken     string               `yaml:"setup_token"`
+	Maintenance    bool                 `yaml:"maintenance"`
+	Debug          bool                 `yaml:"debug"`
+	Mode           string               `yaml:"mode"`
+	Logs           LogsConfig           `yaml:"logs"`
+	Scheduler      SchedulerConfig      `yaml:"scheduler"`
+	Update         UpdateConfig         `yaml:"update"`
+	Tor            TorConfig            `yaml:"tor"`
+	I2P            I2PConfig            `yaml:"i2p"`
+	TrustedProxies TrustedProxiesConfig `yaml:"trusted_proxies"`
 	CORS           struct {
 		AllowedOrigins   []string `yaml:"allowed_origins"`
 		AllowCredentials bool     `yaml:"allow_credentials"`
 		MaxAge           int      `yaml:"max_age"`
 	} `yaml:"cors"`
+	CSRF CSRFConfig `yaml:"csrf"`
 
 	Limits struct {
 		MaxBodySize  string `yaml:"max_body_size"`
@@ -249,12 +274,18 @@ type ServerConfig struct {
 		Security struct {
 			Email string `yaml:"email"`
 		} `yaml:"security"`
+		Abuse struct {
+			Email string `yaml:"email"`
+		} `yaml:"abuse"`
 		General struct {
 			Email string `yaml:"email"`
 		} `yaml:"general"`
 	} `yaml:"contact"`
 	Branding struct {
-		Content struct {
+		Title       string `yaml:"title"`
+		Tagline     string `yaml:"tagline"`
+		Description string `yaml:"description"`
+		Content     struct {
 			Header  BrandingPageContentConfig `yaml:"header"`
 			About   BrandingPageContentConfig `yaml:"about"`
 			Privacy BrandingPageContentConfig `yaml:"privacy"`
@@ -329,6 +360,39 @@ type ServerConfig struct {
 	} `yaml:"healthz"`
 }
 
+// CSRFConfig controls frontend double-submit validation.
+type CSRFConfig struct {
+	Enabled     *bool    `yaml:"enabled"`
+	Secure      string   `yaml:"secure"`
+	ExemptPaths []string `yaml:"exempt_paths"`
+}
+
+type TrustedProxiesConfig struct {
+	Additional     []string `yaml:"additional"`
+	ClientIPHeader string   `yaml:"client_ip_header"`
+}
+
+// I2PConfig controls the managed I2P eepsite and SAM provider.
+type I2PConfig struct {
+	Enabled          bool   `yaml:"enabled" json:"enabled"`
+	Expose           bool   `yaml:"expose" json:"expose"`
+	Binary           string `yaml:"binary" json:"binary"`
+	SAMAddress       string `yaml:"sam_address" json:"sam_address"`
+	VirtualPort      int    `yaml:"virtual_port" json:"virtual_port"`
+	InboundLength    int    `yaml:"inbound_length" json:"inbound_length"`
+	OutboundLength   int    `yaml:"outbound_length" json:"outbound_length"`
+	InboundQuantity  int    `yaml:"inbound_quantity" json:"inbound_quantity"`
+	OutboundQuantity int    `yaml:"outbound_quantity" json:"outbound_quantity"`
+	SignatureType    int    `yaml:"signature_type" json:"signature_type"`
+	BootstrapTimeout int    `yaml:"bootstrap_timeout" json:"bootstrap_timeout"`
+}
+
+// DefaultI2PConfig returns the PART 31.2 defaults; activation is resolved by
+// container detection after configuration loading.
+func DefaultI2PConfig() I2PConfig {
+	return I2PConfig{SAMAddress: "127.0.0.1:7656", VirtualPort: 80, InboundLength: 3, OutboundLength: 3, InboundQuantity: 5, OutboundQuantity: 5, SignatureType: 7, BootstrapTimeout: 300}
+}
+
 // SchedulerConfig controls the built-in scheduler without persisting runtime
 // task state in the configuration file.
 type SchedulerConfig struct {
@@ -343,6 +407,37 @@ type UpdateConfig struct {
 	AutoInstall   bool   `yaml:"auto_install"`
 	DeferDays     int    `yaml:"defer_days"`
 	CLIMinVersion string `yaml:"cli_min_version"`
+}
+
+// TorConfig defines the managed hidden-service and optional outbound Tor settings.
+type TorConfig struct {
+	Binary                    string `yaml:"binary" json:"binary"`
+	Expose                    bool   `yaml:"expose" json:"expose"`
+	ContactEmail              string `yaml:"contact_email" json:"contact_email"`
+	UseNetwork                bool   `yaml:"use_network" json:"use_network"`
+	MaxCircuits               int    `yaml:"max_circuits" json:"max_circuits"`
+	StartupTimeout            int    `yaml:"startup_timeout" json:"startup_timeout"`
+	CircuitTimeout            int    `yaml:"circuit_timeout" json:"circuit_timeout"`
+	BootstrapTimeout          int    `yaml:"bootstrap_timeout" json:"bootstrap_timeout"`
+	SafeLogging               bool   `yaml:"safe_logging" json:"safe_logging"`
+	MaxStreamsPerCircuit      int    `yaml:"max_streams_per_circuit" json:"max_streams_per_circuit"`
+	CloseCircuitOnStreamLimit bool   `yaml:"close_circuit_on_stream_limit" json:"close_circuit_on_stream_limit"`
+	BandwidthRate             string `yaml:"bandwidth_rate" json:"bandwidth_rate"`
+	BandwidthBurst            string `yaml:"bandwidth_burst" json:"bandwidth_burst"`
+	MaxMonthlyBandwidth       string `yaml:"max_monthly_bandwidth" json:"max_monthly_bandwidth"`
+	NumIntroPoints            int    `yaml:"num_intro_points" json:"num_intro_points"`
+	VirtualPort               int    `yaml:"virtual_port" json:"virtual_port"`
+}
+
+// DefaultTorConfig returns the settings required by AI.md PART 31.1.
+func DefaultTorConfig() TorConfig {
+	return TorConfig{
+		MaxCircuits: 32, StartupTimeout: 60, CircuitTimeout: 60,
+		BootstrapTimeout: 180, SafeLogging: true, MaxStreamsPerCircuit: 100,
+		CloseCircuitOnStreamLimit: true, BandwidthRate: "1 MB",
+		BandwidthBurst: "2 MB", MaxMonthlyBandwidth: "100 GB",
+		NumIntroPoints: 3, VirtualPort: 80,
+	}
 }
 
 // SchedulerTaskConfig contains the supported per-task settings.
@@ -447,8 +542,12 @@ func Load(path string) (*Config, error) {
 
 func defaultConfig() *Config {
 	cfg := &Config{}
+	cfg.Server.Tor = DefaultTorConfig()
+	cfg.Server.I2P = DefaultI2PConfig()
+	cfg.Server.I2P.Enabled = paths.IsContainer()
 	cfg.Server.Contact.Security.Email = "security@{fqdn}"
 	cfg.Server.Pages.Contact.Enabled = boolValue(true)
+	cfg.Server.Branding.Title = "mail"
 	cfg.Web.Security.ReportURL = "https://github.com/apimgr/mail/security/advisories/new"
 	cfg.Web.Security.Keyservers = []string{"keys.openpgp.org"}
 	cfg.Server.PIDFile = true
@@ -463,12 +562,14 @@ func defaultConfig() *Config {
 	cfg.Server.Scheduler.Timezone = "America/New_York"
 	cfg.Server.Scheduler.CatchUpWindow = "1h"
 	cfg.Server.Update.Branch = "stable"
+	cfg.CLI.BinaryDownload.Dir = "{data_dir}/cli"
 	cfg.Server.Tokens.MaxLinked = 25
 	cfg.Server.Tokens.CookieMaxAge = "1y"
 	cfg.Server.Security.Reports.RetentionDays = 365
 	cfg.Server.Notifications.WebUI.Position = "top-right"
 	cfg.Server.Notifications.WebUI.Duration = 3
 	cfg.Server.Notifications.WebUI.WarningDuration = 5
+	cfg.Server.Notifications.DiskLow = DiskLowNotificationConfig{Enabled: true, ThresholdPercent: 85, Repeat: "24h"}
 	cfg.Server.Notifications.Email.SMTP.Port = 587
 	cfg.Server.Notifications.Email.SMTP.TLS = "auto"
 	cfg.Server.Notifications.Email.Events.BackupFailed = true
@@ -479,7 +580,6 @@ func defaultConfig() *Config {
 	cfg.Server.Notifications.Email.Events.UpdateInstalled = true
 	cfg.Server.Notifications.Email.Events.UpdateFailed = true
 	cfg.Server.Notifications.Email.Events.UpdateStaged = true
-	cfg.Server.Notifications.Email.Events.DiskLow = true
 	cfg.Server.Notifications.Email.Events.DatabaseError = true
 	cfg.Server.Privacy.Data.StoredOnServer = true
 	cfg.Server.Privacy.Consent.ShowUntilAcknowledged = true
@@ -491,6 +591,8 @@ func defaultConfig() *Config {
 	cfg.Server.Privacy.Retention.DeletionAvailable = true
 	cfg.Server.CORS.AllowCredentials = true
 	cfg.Server.CORS.MaxAge = 86400
+	cfg.Server.CSRF.Enabled = boolValue(true)
+	cfg.Server.CSRF.Secure = "auto"
 	return cfg
 }
 
@@ -689,6 +791,46 @@ func cloneConfig(cfg *Config) (*Config, error) {
 
 // validate validates and sets defaults for configuration
 func (c *Config) validate() error {
+	if c.Server.CSRF.Enabled == nil {
+		c.Server.CSRF.Enabled = boolValue(true)
+	}
+	c.Server.CSRF.Secure = strings.ToLower(strings.TrimSpace(c.Server.CSRF.Secure))
+	switch c.Server.CSRF.Secure {
+	case "", "auto":
+		c.Server.CSRF.Secure = "auto"
+	case "true", "false":
+	default:
+		slog.Warn("invalid CSRF secure mode; using auto", "key", "server.csrf.secure")
+		c.Server.CSRF.Secure = "auto"
+	}
+	if len(c.Server.CSRF.ExemptPaths) > 100 {
+		slog.Warn("too many CSRF exempt paths; ignoring list", "key", "server.csrf.exempt_paths")
+		c.Server.CSRF.ExemptPaths = nil
+	} else {
+		validPaths := make([]string, 0, len(c.Server.CSRF.ExemptPaths))
+		for _, pattern := range c.Server.CSRF.ExemptPaths {
+			pattern = strings.TrimSpace(pattern)
+			if pattern == "" || !strings.HasPrefix(pattern, "/") {
+				slog.Warn("invalid CSRF exempt path; ignoring entry", "key", "server.csrf.exempt_paths")
+				continue
+			}
+			if _, err := path.Match(pattern, ""); err != nil {
+				slog.Warn("invalid CSRF exempt path pattern; ignoring entry", "key", "server.csrf.exempt_paths")
+				continue
+			}
+			validPaths = append(validPaths, pattern)
+		}
+		c.Server.CSRF.ExemptPaths = validPaths
+	}
+	validateTorConfig(&c.Server.Tor)
+	validateI2PConfig(&c.Server.I2P)
+	if value, ok := os.LookupEnv("I2P_ENABLED"); ok {
+		if parsed, err := strconv.ParseBool(strings.TrimSpace(value)); err == nil {
+			c.Server.I2P.Enabled = parsed
+		} else {
+			slog.Warn("invalid I2P_ENABLED value; retaining configured value")
+		}
+	}
 	keyservers := make([]string, 0, len(c.Web.Security.Keyservers))
 	for _, host := range c.Web.Security.Keyservers {
 		host = strings.ToLower(strings.TrimSpace(host))
@@ -699,6 +841,18 @@ func (c *Config) validate() error {
 		keyservers = append(keyservers, host)
 	}
 	c.Web.Security.Keyservers = keyservers
+	c.Server.TrustedProxies.ClientIPHeader = strings.TrimSpace(c.Server.TrustedProxies.ClientIPHeader)
+	if c.Server.TrustedProxies.ClientIPHeader == "" {
+		c.Server.TrustedProxies.ClientIPHeader = "auto"
+	}
+	if !validClientIPHeader(c.Server.TrustedProxies.ClientIPHeader) {
+		slog.Warn("invalid trusted proxy client IP header; using auto", "key", "server.trusted_proxies.client_ip_header")
+		c.Server.TrustedProxies.ClientIPHeader = "auto"
+	}
+	if len(c.Server.TrustedProxies.Additional) > 100 {
+		slog.Warn("too many trusted proxy entries; ignoring list", "key", "server.trusted_proxies.additional")
+		c.Server.TrustedProxies.Additional = nil
+	}
 	c.Server.Update.Branch = strings.ToLower(strings.TrimSpace(c.Server.Update.Branch))
 	switch c.Server.Update.Branch {
 	case "", "stable":
@@ -754,6 +908,18 @@ func (c *Config) validate() error {
 	if c.Server.Notifications.WebUI.WarningDuration < 0 {
 		slog.Warn("invalid configuration value; using default", "key", "server.notifications.webui.warning_duration")
 		c.Server.Notifications.WebUI.WarningDuration = 5
+	}
+	if c.Server.Notifications.DiskLow.ThresholdPercent < 1 || c.Server.Notifications.DiskLow.ThresholdPercent > 100 {
+		slog.Warn("invalid configuration value; using default", "key", "server.notifications.disk_low.threshold_percent")
+		c.Server.Notifications.DiskLow.ThresholdPercent = 85
+	}
+	repeat := strings.TrimSpace(c.Server.Notifications.DiskLow.Repeat)
+	repeatDuration, repeatErr := time.ParseDuration(repeat)
+	if repeatErr != nil || repeatDuration <= 0 {
+		slog.Warn("invalid configuration value; using default", "key", "server.notifications.disk_low.repeat")
+		c.Server.Notifications.DiskLow.Repeat = "24h"
+	} else {
+		c.Server.Notifications.DiskLow.Repeat = repeat
 	}
 	if c.Server.Notifications.Email.SMTP.Port < 1 || c.Server.Notifications.Email.SMTP.Port > 65535 {
 		slog.Warn("invalid configuration value; using default", "key", "server.notifications.email.smtp.port")
@@ -836,11 +1002,15 @@ func (c *Config) validate() error {
 		c.Server.Privacy.Retention.Period = "Mail resources remain until the operator deletes them. Preferences are stored only in your browser. Operational logs are retained for up to 30 days. Anonymized analytics may be retained for up to 12 months."
 	}
 	// Server defaults
+	c.Server.BaseURL = NormalizeBaseURL(c.Server.BaseURL)
 	if c.Server.Port <= 0 || c.Server.Port > 65535 {
 		c.Server.Port = getRandomAvailablePort()
 	}
 	if c.Server.Address == "" {
 		c.Server.Address = "[::]" // IPv6 any (includes IPv4)
+	}
+	if c.Server.BaseURL == "" {
+		c.Server.BaseURL = "/"
 	}
 	if c.Server.AdminPath == "" {
 		c.Server.AdminPath = "admin"
@@ -938,6 +1108,116 @@ func (c *Config) validate() error {
 	}
 
 	return nil
+}
+
+func validClientIPHeader(value string) bool {
+	if strings.EqualFold(value, "auto") {
+		return true
+	}
+	for _, header := range []string{"X-Forwarded-For", "Forwarded", "CF-Connecting-IP", "True-Client-IP", "X-Real-IP", "X-Client-IP"} {
+		if strings.EqualFold(value, header) {
+			return true
+		}
+	}
+	return false
+}
+
+func NormalizeBaseURL(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "/" {
+		return "/"
+	}
+	if !strings.HasPrefix(value, "/") || strings.ContainsAny(value, "?#\\%") {
+		return "/"
+	}
+	for _, segment := range strings.Split(value, "/") {
+		if segment == "." || segment == ".." {
+			return "/"
+		}
+	}
+	cleaned := path.Clean(value)
+	if cleaned == "." || cleaned == "/" {
+		return "/"
+	}
+	return cleaned
+}
+
+func validateI2PConfig(cfg *I2PConfig) {
+	defaults := DefaultI2PConfig()
+	cfg.Binary = strings.TrimSpace(cfg.Binary)
+	cfg.SAMAddress = strings.TrimSpace(cfg.SAMAddress)
+	if cfg.SAMAddress == "" {
+		cfg.SAMAddress = defaults.SAMAddress
+	}
+	if _, _, err := net.SplitHostPort(cfg.SAMAddress); err != nil {
+		cfg.SAMAddress = defaults.SAMAddress
+	}
+	if cfg.VirtualPort < 1 || cfg.VirtualPort > 65535 {
+		cfg.VirtualPort = defaults.VirtualPort
+	}
+	if cfg.InboundLength < 0 || cfg.InboundLength > 7 {
+		cfg.InboundLength = defaults.InboundLength
+	}
+	if cfg.OutboundLength < 0 || cfg.OutboundLength > 7 {
+		cfg.OutboundLength = defaults.OutboundLength
+	}
+	if cfg.InboundQuantity < 1 || cfg.InboundQuantity > 16 {
+		cfg.InboundQuantity = defaults.InboundQuantity
+	}
+	if cfg.OutboundQuantity < 1 || cfg.OutboundQuantity > 16 {
+		cfg.OutboundQuantity = defaults.OutboundQuantity
+	}
+	if cfg.SignatureType != 7 {
+		cfg.SignatureType = defaults.SignatureType
+	}
+	if cfg.BootstrapTimeout < 30 || cfg.BootstrapTimeout > 600 {
+		cfg.BootstrapTimeout = defaults.BootstrapTimeout
+	}
+}
+
+func validateTorConfig(cfg *TorConfig) {
+	defaults := DefaultTorConfig()
+	cfg.Binary = strings.TrimSpace(cfg.Binary)
+	cfg.ContactEmail = strings.TrimSpace(cfg.ContactEmail)
+	if cfg.MaxCircuits < 1 || cfg.MaxCircuits > 128 {
+		cfg.MaxCircuits = defaults.MaxCircuits
+	}
+	if cfg.StartupTimeout < 10 || cfg.StartupTimeout > 300 {
+		cfg.StartupTimeout = defaults.StartupTimeout
+	}
+	if cfg.CircuitTimeout < 10 || cfg.CircuitTimeout > 300 {
+		cfg.CircuitTimeout = defaults.CircuitTimeout
+	}
+	if cfg.BootstrapTimeout < 30 || cfg.BootstrapTimeout > 600 {
+		cfg.BootstrapTimeout = defaults.BootstrapTimeout
+	}
+	if cfg.MaxStreamsPerCircuit < 10 || cfg.MaxStreamsPerCircuit > 500 {
+		cfg.MaxStreamsPerCircuit = defaults.MaxStreamsPerCircuit
+	}
+	if cfg.NumIntroPoints < 3 || cfg.NumIntroPoints > 10 {
+		cfg.NumIntroPoints = defaults.NumIntroPoints
+	}
+	if cfg.VirtualPort < 1 || cfg.VirtualPort > 65535 {
+		cfg.VirtualPort = defaults.VirtualPort
+	}
+	if !ValidTorBandwidth(cfg.BandwidthRate, false) {
+		cfg.BandwidthRate = defaults.BandwidthRate
+	}
+	if !ValidTorBandwidth(cfg.BandwidthBurst, false) {
+		cfg.BandwidthBurst = defaults.BandwidthBurst
+	}
+	if !ValidTorBandwidth(cfg.MaxMonthlyBandwidth, true) {
+		cfg.MaxMonthlyBandwidth = defaults.MaxMonthlyBandwidth
+	}
+}
+
+var torBandwidthPattern = regexp.MustCompile(`(?i)^[1-9][0-9]*\s*(B|KB|MB|GB|TB)$`)
+
+// ValidTorBandwidth reports whether a Tor bandwidth setting uses a positive
+// amount and a supported unit; monthly accounting may also be unlimited.
+func ValidTorBandwidth(value string, allowUnlimited bool) bool {
+	value = strings.TrimSpace(value)
+	return torBandwidthPattern.MatchString(value) || (allowUnlimited && strings.EqualFold(value, "unlimited"))
 }
 
 func validBareKeyserverHost(host string) bool {

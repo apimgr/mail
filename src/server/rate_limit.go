@@ -2,13 +2,13 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"log"
 	"math"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,6 +32,8 @@ type rateLimiter struct {
 }
 
 const maxRateLimitBuckets = 100000
+
+const authFailureResponseFloor = 100 * time.Millisecond
 
 func newRateLimiter(records []database.RateLimitRecord) *rateLimiter {
 	limiter := &rateLimiter{buckets: make(map[string]rateLimitBucket, len(records))}
@@ -184,16 +186,6 @@ func (l *rateLimiter) snapshot() []database.RateLimitRecord {
 }
 
 func (s *Server) enforceStrictRateLimit(w http.ResponseWriter, r *http.Request) bool {
-	remote := r.RemoteAddr
-	if host, _, err := net.SplitHostPort(remote); err == nil {
-		remote = host
-	}
-	if s.isTrustedProxy(r) {
-		forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0])
-		if forwarded != "" && net.ParseIP(forwarded) != nil {
-			remote = forwarded
-		}
-	}
 	limit := s.cfg.Server.RateLimit.Strict
 	requests, window := limit.Requests, limit.Window
 	if requests < 1 {
@@ -202,13 +194,27 @@ func (s *Server) enforceStrictRateLimit(w http.ResponseWriter, r *http.Request) 
 	if window < 1 {
 		window = 900
 	}
-	allowed, retryAfter := s.limiter.allow("ip:"+remote+":strict", requests, window, time.Now())
+	identity := s.rateLimitStrictIdentity(r)
+	if identity == "ip:" {
+		identity = "ip:unknown"
+	}
+	allowed, retryAfter := s.limiter.allow(s.rateLimitKey(identity, "strict"), requests, window, time.Now())
 	if allowed {
 		return true
 	}
 	w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
 	writeJSON(w, http.StatusTooManyRequests, map[string]any{"ok": false, "error": "RATE_LIMITED", "message": "Too many requests"})
 	return false
+}
+
+func (s *Server) rateLimitStrictIdentity(r *http.Request) string {
+	if identity, valid, err := s.ownerBearerIdentity(r); err == nil && valid && identity.OwnerID != "" {
+		return "owner:" + identity.OwnerID
+	}
+	if identity, _, valid, err := s.ownerCookieIdentity(r); err == nil && valid && identity.OwnerID != "" {
+		return "owner:" + identity.OwnerID
+	}
+	return s.rateLimitNetworkIdentity(r)
 }
 
 func (s *Server) authFailureLocked(w http.ResponseWriter, r *http.Request) bool {
@@ -223,7 +229,7 @@ func (s *Server) authFailureLocked(w http.ResponseWriter, r *http.Request) bool 
 	if window < 1 {
 		window = 900
 	}
-	key := "ip:" + s.requestIP(r) + ":auth_failures"
+	key := s.rateLimitKey(s.rateLimitNetworkIdentity(r), "auth_failures")
 	limited, retry := s.limiter.isLimited(key, requests, window, time.Now())
 	if !limited {
 		return false
@@ -244,7 +250,18 @@ func (s *Server) recordAuthFailure(r *http.Request) {
 	if window < 1 {
 		window = 900
 	}
-	s.limiter.allow("ip:"+s.requestIP(r)+":auth_failures", requests, window, time.Now())
+	s.limiter.allow(s.rateLimitKey(s.rateLimitNetworkIdentity(r), "auth_failures"), requests, window, time.Now())
+}
+
+func (s *Server) writeInvalidCredentials(w http.ResponseWriter, r *http.Request, started time.Time, challenge string) {
+	s.recordAuthFailure(r)
+	if remaining := time.Until(started.Add(authFailureResponseFloor)); remaining > 0 {
+		time.Sleep(remaining)
+	}
+	if challenge != "" {
+		w.Header().Set("WWW-Authenticate", challenge)
+	}
+	writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "UNAUTHORIZED", "message": "Invalid credentials"})
 }
 
 func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
@@ -264,7 +281,7 @@ func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
 		if burst < 1 {
 			burst = 240
 		}
-		if allowed, retry := s.limiter.allow(identity+":global", burst, 60, time.Now()); !allowed {
+		if allowed, retry := s.limiter.allow(s.rateLimitKey(identity, "global"), burst, 60, time.Now()); !allowed {
 			writeRateLimitResponse(w, retry)
 			return
 		}
@@ -287,7 +304,7 @@ func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
 				limit.Requests, limit.Window = 10, 60
 			}
 		}
-		if allowed, retry := s.limiter.allow(identity+":"+class, limit.Requests, limit.Window, time.Now()); !allowed {
+		if allowed, retry := s.limiter.allow(s.rateLimitKey(identity, class), limit.Requests, limit.Window, time.Now()); !allowed {
 			writeRateLimitResponse(w, retry)
 			return
 		}
@@ -296,27 +313,51 @@ func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
 }
 
 func (s *Server) rateLimitIdentity(r *http.Request) string {
+	if s.isI2PRequest(r) {
+		return "i2p:global"
+	}
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 {
-		return "ip:" + s.requestIP(r)
+		return s.rateLimitNetworkIdentity(r)
 	}
 	fields := strings.Fields(values[0])
 	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
-		return "ip:" + s.requestIP(r)
+		return s.rateLimitNetworkIdentity(r)
 	}
 	token := fields[1]
 	digest := sha256.Sum256([]byte(token))
 	if subtle.ConstantTimeCompare(digest[:], s.operatorTokenHash[:]) == 1 {
-		return "key:" + token[:min(12, len(token))]
+		return "token:" + hex.EncodeToString(digest[:])
 	}
 	if !validOwnerToken(token) || s.db == nil || s.db.ServerDB == nil {
-		return "ip:" + s.requestIP(r)
+		return s.rateLimitNetworkIdentity(r)
 	}
 	identity, valid, err := s.db.ResolveOwnerToken(r.Context(), token[:12], hex.EncodeToString(digest[:]))
 	if err != nil || !valid || identity.OwnerID == "" {
-		return "ip:" + s.requestIP(r)
+		return s.rateLimitNetworkIdentity(r)
 	}
-	return "key:" + token[:12]
+	return "token:" + hex.EncodeToString(digest[:])
+}
+
+func (s *Server) rateLimitKey(identity, class string) string {
+	mac := hmac.New(sha256.New, s.rateLimitSecret)
+	_, _ = mac.Write([]byte(identity))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(class))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) rateLimitNetworkIdentity(r *http.Request) string {
+	if s.isI2PRequest(r) {
+		return "i2p:global"
+	}
+	if s.isTorRequest(r) {
+		if circuit := s.requestIP(r); strings.HasPrefix(circuit, "tor:") {
+			return circuit
+		}
+		return "tor:unknown"
+	}
+	return "ip:" + s.requestIP(r)
 }
 
 func isHealthRateLimitedPath(path string) bool {

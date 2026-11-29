@@ -85,8 +85,9 @@ test: build
 		mkdir -p "$${TMPDIR:-/tmp}/$(PROJECT_ORG)"; \
 		COVERAGE_DIR=$$(mktemp -d "$${TMPDIR:-/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)-XXXXXX"); \
 		trap "rm -rf \"$$COVERAGE_DIR\"" EXIT; \
-		COVERAGE_DATA=$$COVERAGE_DIR/data; COVERAGE_FILE=$$COVERAGE_DIR/coverage.out; mkdir -p "$$COVERAGE_DATA"; \
-		go mod download; go generate ./src/graphql; bash scripts/verify-licenses.sh; \
+		COVERAGE_DATA=$$COVERAGE_DIR/data; COVERAGE_FILE=$$COVERAGE_DIR/coverage.out; \
+		XDG_CACHE_HOME=/usr/local/share/go/cache/xdg; mkdir -p "$$COVERAGE_DATA" "$$XDG_CACHE_HOME"; export XDG_CACHE_HOME; \
+		go mod download; go generate ./src/graphql; go fmt ./...; bash scripts/verify-licenses.sh; \
 		go vet ./...; staticcheck ./...; govulncheck ./...; \
 		shellcheck tests/*.sh; shfmt -d tests/*.sh; \
 		TMPDIR="$$COVERAGE_DIR" go test -cover ./... -args -test.gocoverdir="$$COVERAGE_DATA"; \

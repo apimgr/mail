@@ -3,9 +3,11 @@ package server
 import (
 	"net/http"
 	"strings"
+	"time"
 )
 
 func (s *Server) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	if !s.enforceStrictRateLimit(w, r) || s.authFailureLocked(w, r) {
 		return
 	}
@@ -15,8 +17,7 @@ func (s *Server) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !valid {
-		s.recordAuthFailure(r)
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "UNAUTHORIZED", "message": "Invalid credentials"})
+		s.writeInvalidCredentials(w, r, started, `Bearer error="invalid_token"`)
 		return
 	}
 	fields := strings.Fields(r.Header.Get("Authorization"))

@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/mail"
 	"net/url"
 	"path"
 	"regexp"
@@ -35,6 +36,7 @@ type pageSection struct {
 	ID         string
 	HeadingKey string
 	BodyKey    string
+	Email      string
 	Links      []pageLink
 }
 
@@ -62,6 +64,7 @@ type pageContent struct {
 	Languages              []i18n.Language
 	Dir                    string
 	Theme                  string
+	BaseURL                string
 	Canonical              string
 	NoIndex                bool
 	OfflineCachePublic     bool
@@ -160,6 +163,7 @@ type pageRoute struct {
 	Hub            string
 	HubTitleKey    string
 	Order          int
+	Enabled        func(*Server) bool
 	Rendered       bool
 	Sitemap        bool
 	Changefreq     string
@@ -171,7 +175,7 @@ var pageRegistry = []pageRoute{
 	{Path: "/server", HandlerKey: "server_redirect"},
 	{Path: "/server/about", HandlerKey: "about", TitleKey: "page.about.title", DescriptionKey: "page.about.lead", Rendered: true, Sitemap: true, Changefreq: "weekly", Priority: "0.8"},
 	{Path: "/server/privacy", HandlerKey: "privacy", TitleKey: "page.privacy.title", DescriptionKey: "page.privacy.lead", Rendered: true, Sitemap: true, Changefreq: "weekly", Priority: "0.8"},
-	{Path: "/server/contact", HandlerKey: "contact", TitleKey: "page.contact.title", DescriptionKey: "page.contact.lead", Rendered: true},
+	{Path: "/server/contact", HandlerKey: "contact", TitleKey: "page.contact.title", DescriptionKey: "page.contact.lead", Enabled: func(s *Server) bool { return s.contactFormEnabled() }, Rendered: true},
 	{Path: "/server/help", HandlerKey: "help", TitleKey: "page.help.title", DescriptionKey: "page.help.lead", Rendered: true, Sitemap: true, Changefreq: "weekly", Priority: "0.8"},
 	{Path: "/server/help/mcp", HandlerKey: "help_mcp", TitleKey: "page.mcp.title", DescriptionKey: "page.mcp.lead", Hub: "/server/help", HubTitleKey: "footer.help", Rendered: true, Sitemap: true, Changefreq: "weekly", Priority: "0.8"},
 	{Path: "/server/terms", HandlerKey: "terms", TitleKey: "page.terms.title", DescriptionKey: "page.terms.lead", Rendered: true, Sitemap: true, Changefreq: "weekly", Priority: "0.8"},
@@ -255,6 +259,17 @@ func newPageRenderer() *pageRenderer {
 	return r
 }
 
+func (r *pageRenderer) templatesForRequest(pathFunc func(string) string) (*template.Template, error) {
+	funcs := template.FuncMap{
+		"path":           pathFunc,
+		"t":              r.translate,
+		"humanTimestamp": func(lang, value string) string { return humanTimestamp(lang, value, r.catalog) },
+		"formatCount":    commonformat.Count,
+		"checkClass":     healthCheckClass,
+	}
+	return template.New("public").Funcs(funcs).ParseFS(webAssets, "web/templates/*.tmpl")
+}
+
 func (p *pageRenderer) translate(lang, key string) string {
 	return p.catalog.Translate(lang, key)
 }
@@ -284,19 +299,12 @@ func (s *Server) registerPages() {
 		"health":             s.handleHealthPage,
 	}
 	for _, route := range pageRegistry {
+		if !route.enabled(s) {
+			continue
+		}
 		handler, ok := pageHandlers[route.HandlerKey]
 		if !ok {
 			panic("registered page has no handler: " + route.Path)
-		}
-		if route.HandlerKey == "contact" {
-			pageHandler := handler
-			handler = func(w http.ResponseWriter, r *http.Request) {
-				if !s.contactFormEnabled() {
-					s.handleNotFound(w, r)
-					return
-				}
-				pageHandler(w, r)
-			}
 		}
 		s.router.Get(route.Path, handler)
 	}
@@ -358,9 +366,23 @@ func (s *Server) aboutPage(r *http.Request) *brandingPageView {
 
 func (s *Server) builtinAboutContent(r *http.Request) string {
 	language := s.preferredPageLanguage(r)
-	return fmt.Sprintf("# Mail\n\n%s\n\n## %s\n\n%s\n\n## %s\n\n%s\n\n## %s\n\n- %s: %s\n- %s: %s\n\n- [%s](https://github.com/apimgr/mail)\n- [%s](https://apimgr-mail.readthedocs.io)",
-		s.pages.translate(language, "about.tagline.body"),
-		s.pages.translate(language, "about.description.title"), s.pages.translate(language, "about.project.body"),
+	title := "mail"
+	tagline := s.pages.translate(language, "about.tagline.body")
+	description := s.pages.translate(language, "about.project.body")
+	if s.cfg != nil {
+		if configured := strings.TrimSpace(s.cfg.Server.Branding.Title); configured != "" {
+			title = configured
+		}
+		if configured := strings.TrimSpace(s.cfg.Server.Branding.Tagline); configured != "" {
+			tagline = configured
+		}
+		if configured := strings.TrimSpace(s.cfg.Server.Branding.Description); configured != "" {
+			description = configured
+		}
+	}
+	return fmt.Sprintf("# %s\n\n%s\n\n## %s\n\n%s\n\n## %s\n\n%s\n\n## %s\n\n- %s: %s\n- %s: %s\n\n- [%s](https://github.com/apimgr/mail)\n- [%s](https://apimgr-mail.readthedocs.io)",
+		title, tagline,
+		s.pages.translate(language, "about.description.title"), description,
 		s.pages.translate(language, "about.features.title"), s.pages.translate(language, "about.features.body"),
 		s.pages.translate(language, "about.links.title"), s.pages.translate(language, "health.version"), applicationVersion(),
 		s.pages.translate(language, "health.build"), formatBuildDate(s.buildDate, language, s.pages.catalog),
@@ -386,12 +408,29 @@ func (s *Server) handleContactPage(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, r, http.StatusOK, pageContent{
 		TitleKey: "page.contact.title", DescriptionKey: "page.contact.lead",
 		NoIndex: true, OfflineCachePublic: true,
-		Sections: []pageSection{{ID: "contact-chooser", HeadingKey: "contact.chooser.title", BodyKey: "contact.purpose", Links: []pageLink{
-			{Path: "/server/contact?type=abuse", LabelKey: "contact.type.abuse"},
-			{Path: "/server/contact?type=dmca", LabelKey: "contact.type.dmca"},
-			{Path: "/server/contact?type=privacy", LabelKey: "contact.type.privacy"},
-		}}},
+		Sections: []pageSection{
+			{ID: "contact-chooser", HeadingKey: "contact.chooser.title", BodyKey: "contact.purpose", Links: []pageLink{
+				{Path: "/server/contact?type=abuse", LabelKey: "contact.type.abuse"},
+				{Path: "/server/contact?type=dmca", LabelKey: "contact.type.dmca"},
+				{Path: "/server/contact?type=privacy", LabelKey: "contact.type.privacy"},
+			}},
+			{ID: "contact-security", HeadingKey: "contact.security.title", BodyKey: "contact.security.chooser.body", Links: []pageLink{{Path: "/server/security", LabelKey: "contact.security.policy"}}},
+			{ID: "contact-abuse", HeadingKey: "contact.abuse.title", BodyKey: "contact.abuse.chooser.body", Email: s.publicAbuseEmail()},
+		},
 	})
+}
+
+func (s *Server) publicAbuseEmail() string {
+	if s.cfg == nil {
+		return ""
+	}
+	for _, value := range []string{s.cfg.Server.Contact.Abuse.Email, s.cfg.Server.Contact.General.Email} {
+		value = strings.TrimSpace(value)
+		if address, err := mail.ParseAddress(value); err == nil && address.Address == value {
+			return value
+		}
+	}
+	return ""
 }
 
 func (s *Server) handleHelpPage(w http.ResponseWriter, r *http.Request) {
@@ -410,17 +449,23 @@ func (s *Server) helpPage(r *http.Request) *helpPageView {
 			s.pages.translate(language, "help.cli.title"),
 			s.pages.translate(language, "help.cli.body"))
 	}
-	return &helpPageView{Content: content, HTML: renderSafeContent("markdown", content), Pages: registeredPagesForHub("/server/help")}
+	html := renderSafeContent("markdown", content)
+	if s.isI2PRequest(r) {
+		html = stripExternalTorLinks(html, s.i2pManager.Address())
+	} else if s.isTorRequest(r) {
+		html = stripExternalTorLinks(html, s.torManager.OnionAddress())
+	}
+	return &helpPageView{Content: content, HTML: html, Pages: registeredPagesForHub(s, "/server/help")}
 }
 
-func registeredPreferencePages() []registeredHelpPage {
-	return registeredPagesForHub("/server/preferences")
+func registeredPreferencePages(s *Server) []registeredHelpPage {
+	return registeredPagesForHub(s, "/server/preferences")
 }
 
-func registeredPagesForHub(hub string) []registeredHelpPage {
+func registeredPagesForHub(s *Server, hub string) []registeredHelpPage {
 	var entries []pageRoute
 	for _, entry := range pageRegistry {
-		if entry.Hub == hub {
+		if entry.Hub == hub && entry.enabled(s) {
 			entries = append(entries, entry)
 		}
 	}
@@ -432,17 +477,21 @@ func registeredPagesForHub(hub string) []registeredHelpPage {
 	return pages
 }
 
-func registeredHubs() []registeredHelpPage {
+func registeredHubs(s *Server) []registeredHelpPage {
 	seen := make(map[string]bool)
 	var hubs []registeredHelpPage
 	for _, entry := range pageRegistry {
-		if entry.Hub == "" || entry.HubTitleKey == "" || seen[entry.Hub] {
+		if entry.Hub == "" || entry.HubTitleKey == "" || seen[entry.Hub] || !entry.enabled(s) {
 			continue
 		}
 		seen[entry.Hub] = true
 		hubs = append(hubs, registeredHelpPage{TitleKey: entry.HubTitleKey, Path: entry.Hub})
 	}
 	return hubs
+}
+
+func (route pageRoute) enabled(s *Server) bool {
+	return route.Enabled == nil || route.Enabled(s)
 }
 
 func (s *Server) handleMCPHelpPage(w http.ResponseWriter, r *http.Request) {
@@ -581,7 +630,40 @@ func (s *Server) operatorHTML(r *http.Request, name string) template.HTML {
 	if !usable {
 		return ""
 	}
-	return renderSafeContentFor(name, format, body)
+	content := renderSafeContentFor(name, format, body)
+	if s.isI2PRequest(r) {
+		return stripExternalTorLinks(content, s.i2pManager.Address())
+	} else if s.isTorRequest(r) {
+		return stripExternalTorLinks(content, s.torManager.OnionAddress())
+	}
+	return content
+}
+
+func stripExternalTorLinks(content template.HTML, onion string) template.HTML {
+	value := string(content)
+	value = anchorTagPattern.ReplaceAllStringFunc(value, func(anchor string) string {
+		parts := anchorTagPattern.FindStringSubmatch(anchor)
+		if len(parts) != 3 {
+			return anchor
+		}
+		href := hrefAttrPattern.FindStringSubmatch(parts[1])
+		if len(href) != 3 {
+			return anchor
+		}
+		target := href[1]
+		if target == "" {
+			target = href[2]
+		}
+		parsed, err := url.Parse(stdhtml.UnescapeString(target))
+		if err != nil {
+			return parts[2]
+		}
+		if (parsed.IsAbs() || parsed.Host != "") && (parsed.Scheme != "http" || !strings.EqualFold(parsed.Host, onion)) {
+			return parts[2]
+		}
+		return anchor
+	})
+	return template.HTML(value)
 }
 
 func renderSafeContent(format, body string) template.HTML {
@@ -687,7 +769,7 @@ func (s *Server) handleDPOPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSecurityPage(w http.ResponseWriter, r *http.Request) {
 	links := make([]pageLink, 0, 4)
-	if reportURL := s.securityReportURL(); reportURL != "" {
+	if reportURL := s.securityReportURL(); reportURL != "" && !s.isTorRequest(r) && !s.isI2PRequest(r) {
 		links = append(links, pageLink{Path: reportURL, LabelKey: "contact.link.github"})
 	}
 	if s.contactFormEnabled() {
@@ -717,7 +799,13 @@ func (s *Server) handleSecurityPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSecurityPolicyPage(w http.ResponseWriter, r *http.Request) {
 	policy := s.securityPolicy(r)
-	s.renderPage(w, r, http.StatusOK, pageContent{TitleKey: "security.policy.title", DescriptionKey: "page.security.lead", BreadcrumbKey: "page.security.title", BreadcrumbPath: "/server/security", SecurityPolicyHTML: renderSafeContent("markdown", policy), OfflineCachePublic: true})
+	policyHTML := renderSafeContent("markdown", policy)
+	if s.isI2PRequest(r) {
+		policyHTML = stripExternalTorLinks(policyHTML, s.i2pManager.Address())
+	} else if s.isTorRequest(r) {
+		policyHTML = stripExternalTorLinks(policyHTML, s.torManager.OnionAddress())
+	}
+	s.renderPage(w, r, http.StatusOK, pageContent{TitleKey: "security.policy.title", DescriptionKey: "page.security.lead", BreadcrumbKey: "page.security.title", BreadcrumbPath: "/server/security", SecurityPolicyHTML: policyHTML, OfflineCachePublic: true})
 }
 
 func (s *Server) securityPolicy(r *http.Request) string {
@@ -750,7 +838,7 @@ func (s *Server) preferencesContent(r *http.Request, errorKey string) pageConten
 	if cookie, err := r.Cookie("lang"); err == nil && hasPreferencesConsent(r) && s.pages.catalog.IsSupported(cookie.Value) {
 		automatic = false
 	}
-	return pageContent{TitleKey: "nav.preferences", DescriptionKey: "preferences.lead", Preferences: true, AutomaticLang: automatic, ErrorKey: errorKey, CancelTarget: safePreferencesRedirect(r, "/"), MorePreferences: registeredPreferencePages()}
+	return pageContent{TitleKey: "nav.preferences", DescriptionKey: "preferences.lead", Preferences: true, AutomaticLang: automatic, ErrorKey: errorKey, CancelTarget: safePreferencesRedirect(r, "/"), MorePreferences: registeredPreferencePages(s)}
 }
 
 func (s *Server) handlePreferencesUpdate(w http.ResponseWriter, r *http.Request) {
@@ -805,7 +893,7 @@ func (s *Server) handlePreferencesUpdate(w http.ResponseWriter, r *http.Request)
 		target = addQueryFlag(target, "consent_required", "1")
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, target, http.StatusSeeOther)
+	redirectPreferencesSeeOther(w, target)
 }
 
 func (s *Server) handleConsentUpdate(w http.ResponseWriter, r *http.Request) {
@@ -909,7 +997,8 @@ func (s *Server) resetPreferences(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.Header().Set("Clear-Site-Data", `"storage"`)
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	w.Header().Set("Cache-Control", "no-store")
+	redirectPreferencesSeeOther(w, safePreferencesRedirect(r, "/"))
 }
 
 func (s *Server) clearPreferenceCookies(w http.ResponseWriter, r *http.Request) {
@@ -928,13 +1017,13 @@ func isCredentialCookie(name string) bool {
 }
 
 func (s *Server) handleSwaggerPage(w http.ResponseWriter, r *http.Request) {
-	s.renderPage(w, r, http.StatusOK, pageContent{TitleKey: "page.swagger.title", DescriptionKey: "page.swagger.lead", SwaggerEndpoint: api.APIBasePath() + "/server/swagger", OfflineCachePublic: true})
+	s.renderPage(w, r, http.StatusOK, pageContent{TitleKey: "page.swagger.title", DescriptionKey: "page.swagger.lead", SwaggerEndpoint: s.pagePath(r, api.APIBasePath()+"/server/swagger"), OfflineCachePublic: true})
 }
 
 func (s *Server) handleGraphQLPage(w http.ResponseWriter, r *http.Request) {
 	s.renderPage(w, r, http.StatusOK, pageContent{
 		TitleKey: "page.graphql.title", DescriptionKey: "page.graphql.lead",
-		GraphQLEndpoint: api.APIBasePath() + "/server/graphql", OfflineCachePublic: true,
+		GraphQLEndpoint: s.pagePath(r, api.APIBasePath()+"/server/graphql"), OfflineCachePublic: true,
 	})
 }
 
@@ -1000,7 +1089,55 @@ func (s *Server) handleStaticAsset(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
-	s.serveEmbeddedFile(w, r, "web/manifest.json", "application/manifest+json; charset=utf-8", true)
+	data, err := fs.ReadFile(webAssets, "web/manifest.json")
+	if err != nil {
+		s.handleNotFound(w, r)
+		return
+	}
+	var manifest map[string]json.RawMessage
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		renderFallbackError(w, r, http.StatusInternalServerError)
+		return
+	}
+	baseURL := s.requestBasePath(r)
+	var startURL, scope string
+	if err := json.Unmarshal(manifest["start_url"], &startURL); err != nil {
+		renderFallbackError(w, r, http.StatusInternalServerError)
+		return
+	}
+	if err := json.Unmarshal(manifest["scope"], &scope); err != nil {
+		renderFallbackError(w, r, http.StatusInternalServerError)
+		return
+	}
+	updated, _ := json.Marshal(prefixURLPath(baseURL, startURL))
+	manifest["start_url"] = updated
+	updated, _ = json.Marshal(prefixURLPath(baseURL, scope))
+	manifest["scope"] = updated
+	var icons []map[string]json.RawMessage
+	if err := json.Unmarshal(manifest["icons"], &icons); err != nil {
+		renderFallbackError(w, r, http.StatusInternalServerError)
+		return
+	}
+	for i := range icons {
+		var source string
+		if err := json.Unmarshal(icons[i]["src"], &source); err != nil {
+			renderFallbackError(w, r, http.StatusInternalServerError)
+			return
+		}
+		updated, _ := json.Marshal(prefixURLPath(baseURL, source))
+		icons[i]["src"] = updated
+	}
+	manifest["icons"], _ = json.Marshal(icons)
+	data, err = json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		renderFallbackError(w, r, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("ETag", fmt.Sprintf("%q", applicationBuildStamp()))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(append(data, '\n'))
 }
 
 func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
@@ -1021,27 +1158,10 @@ func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("ETag", fmt.Sprintf("%q", stamp))
 	if err := tmpl.Execute(w, map[string]string{
-		"AppName": string(appNameJSON), "Stamp": string(stampJSON), "AssetStamp": url.QueryEscape(stamp),
+		"AppName": string(appNameJSON), "Stamp": string(stampJSON), "AssetStamp": url.QueryEscape(stamp), "BaseURL": s.requestBasePath(r),
 	}); err != nil {
 		renderFallbackError(w, r, http.StatusInternalServerError)
 	}
-}
-
-func (s *Server) serveEmbeddedFile(w http.ResponseWriter, r *http.Request, name, contentType string, noCache bool) {
-	data, err := fs.ReadFile(webAssets, name)
-	if err != nil {
-		s.handleNotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("ETag", fmt.Sprintf("%q", applicationBuildStamp()))
-	if noCache {
-		w.Header().Set("Cache-Control", "no-cache")
-	} else {
-		w.Header().Set("Cache-Control", "no-store")
-	}
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
 }
 
 func applicationBuildStamp() string {
@@ -1078,6 +1198,7 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, status int, 
 		return
 	}
 	page.Lang = s.pageLanguage(w, r)
+	page.BaseURL = s.requestBasePath(r)
 	if page.NoIndex {
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	}
@@ -1140,7 +1261,7 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, status int, 
 	}
 	page.Canonical = s.buildPublicURL(r, r.URL.Path)
 	page.HeaderHTML = s.operatorHTML(r, "header")
-	page.FooterHubs = registeredHubs()
+	page.FooterHubs = registeredHubs(s)
 	footerConfig := s.cfg.Server.Branding.Content.Footer
 	footerFormat := normalizeContentFormat(footerConfig.Format)
 	footerInvalid := strings.TrimSpace(footerConfig.Format) != "" && (footerFormat == "" || !strings.EqualFold(strings.TrimSpace(footerConfig.Format), "html"))
@@ -1151,12 +1272,16 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, status int, 
 	}
 	if page.DPO != nil {
 		page.DPO.Name = strings.TrimSpace(s.cfg.Server.Contact.DPO.Name)
-		page.DPO.Email = strings.TrimSpace(s.cfg.Server.Contact.DPO.Email)
-		if page.DPO.Email == "" {
-			page.DPO.Email = strings.TrimSpace(s.cfg.Server.Contact.General.Email)
+		if s.isTorRequest(r) || s.isI2PRequest(r) {
+			page.DPO.Email = s.publicSecurityEmail(r)
+		} else {
+			page.DPO.Email = strings.TrimSpace(s.cfg.Server.Contact.DPO.Email)
+			if page.DPO.Email == "" {
+				page.DPO.Email = strings.TrimSpace(s.cfg.Server.Contact.General.Email)
+			}
 		}
-		page.DPO.PrivacyURL = "/server/privacy"
-		page.DPO.SecurityURL = "/server/security"
+		page.DPO.PrivacyURL = s.pagePath(r, "/server/privacy")
+		page.DPO.SecurityURL = s.pagePath(r, "/server/security")
 	}
 	if page.Privacy != nil {
 		view := page.Privacy
@@ -1194,9 +1319,13 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, status int, 
 		view.DataSecurity = renderSafeContent("markdown", s.pages.translate(language, "privacy.data_security"))
 		view.DPOName = strings.TrimSpace(s.cfg.Server.Contact.DPO.Name)
 		view.ExtensionHTML = s.operatorHTML(r, "privacy")
-		view.DPOEmail = strings.TrimSpace(s.cfg.Server.Contact.DPO.Email)
-		if view.DPOEmail == "" {
-			view.DPOEmail = strings.TrimSpace(s.cfg.Server.Contact.General.Email)
+		if s.isTorRequest(r) || s.isI2PRequest(r) {
+			view.DPOEmail = s.publicSecurityEmail(r)
+		} else {
+			view.DPOEmail = strings.TrimSpace(s.cfg.Server.Contact.DPO.Email)
+			if view.DPOEmail == "" {
+				view.DPOEmail = strings.TrimSpace(s.cfg.Server.Contact.General.Email)
+			}
 		}
 		if !view.TLS {
 			view.DataSecurity += renderSafeContent("markdown", "\n\n"+s.pages.translate(language, "privacy.data_security.no_tls"))
@@ -1220,14 +1349,34 @@ func (s *Server) renderPage(w http.ResponseWriter, r *http.Request, status int, 
 		w.Header().Set("X-Offline-Cache", "public")
 		w.Header().Add("Vary", "Accept-Language")
 	}
+	templates, err := s.pages.templatesForRequest(func(value string) string { return s.pagePath(r, value) })
+	if err != nil {
+		renderFallbackError(w, r, http.StatusInternalServerError)
+		return
+	}
 	s.applyBuildStamp(w, r, status)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("ETag", fmt.Sprintf("%q", applicationVersion()))
 	w.WriteHeader(status)
-	if err := s.pages.templates.ExecuteTemplate(w, "public", page); err != nil {
+	if err := templates.ExecuteTemplate(w, "public", page); err != nil {
 		renderFallbackError(w, r, http.StatusInternalServerError)
 	}
+}
+
+func (s *Server) pagePath(r *http.Request, value string) string {
+	if !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") {
+		return value
+	}
+	result := prefixURLPath(s.requestBasePath(r), value)
+	if strings.HasPrefix(value, "/static/") {
+		separator := "?"
+		if strings.Contains(result, "?") {
+			separator = "&"
+		}
+		result += separator + "v=" + url.QueryEscape(applicationBuildStamp())
+	}
+	return result
 }
 
 func (s *Server) applyBuildStamp(w http.ResponseWriter, r *http.Request, status int) {

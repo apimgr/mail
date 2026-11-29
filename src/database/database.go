@@ -234,6 +234,13 @@ func (db *DB) EnsureSchema() error {
 	if err := db.EnsureGeneratedSecrets(context.Background()); err != nil {
 		return fmt.Errorf("initialize generated secrets: %w", err)
 	}
+	secret, err := db.GeneratedSecret(context.Background(), "installation_secret")
+	if err != nil {
+		return fmt.Errorf("load rate-limit key secret: %w", err)
+	}
+	if err := db.MigrateRateLimitKeys(context.Background(), secret); err != nil {
+		return fmt.Errorf("migrate rate-limit keys: %w", err)
+	}
 
 	return nil
 }

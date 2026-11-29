@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -57,6 +58,7 @@ func (s *Server) handleDebugPprofIndex(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) requireOperatorToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
 		if s.authFailureLocked(w, r) {
 			return
 		}
@@ -73,15 +75,11 @@ func (s *Server) requireOperatorToken(next http.Handler) http.Handler {
 		providedHash := sha256.Sum256([]byte(token))
 		validToken := subtle.ConstantTimeCompare(providedHash[:], s.operatorTokenHash[:]) == 1
 		if !validFormat || !validToken {
-			s.recordAuthFailure(r)
 			challenge := `Bearer realm="mail"`
 			if len(values) > 0 {
 				challenge += `, error="invalid_token"`
 			}
-			w.Header().Set("WWW-Authenticate", challenge)
-			writeJSON(w, http.StatusUnauthorized, map[string]any{
-				"ok": false, "error": "UNAUTHORIZED", "message": "Invalid credentials",
-			})
+			s.writeInvalidCredentials(w, r, started, challenge)
 			return
 		}
 		next.ServeHTTP(w, r)

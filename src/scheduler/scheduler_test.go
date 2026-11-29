@@ -66,6 +66,45 @@ func TestSetTaskHandlerOverridesBuiltInHandler(t *testing.T) {
 	}
 }
 
+func TestI2PHealthHandlerRegistersAfterSchedulerStart(t *testing.T) {
+	s, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.started = true
+	s.mu.Unlock()
+	called := false
+	if err := s.SetI2PHealthHandler(func(context.Context) error {
+		called = true
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	task := s.tasks["i2p_health"]
+	if task == nil || !task.Enabled || task.Schedule != "@every 10m" {
+		t.Fatalf("I2P health task = %#v, want enabled task every 10 minutes", task)
+	}
+	s.runTask(task)
+	if !called {
+		t.Fatal("I2P health handler was not invoked")
+	}
+	if err := s.SetI2PHealthHandler(func(context.Context) error { return nil }); err == nil {
+		t.Fatal("duplicate I2P health handler was accepted")
+	}
+}
+
+func TestI2PHealthTaskIsNotRegisteredWithoutEnabledProviderHandler(t *testing.T) {
+	s, err := New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.registerBuiltInTasks()
+	if _, ok := s.tasks["i2p_health"]; ok {
+		t.Fatal("I2P health task registered without an enabled I2P handler")
+	}
+}
+
 func TestPGPKeyserverRetryHandlerConfiguration(t *testing.T) {
 	s, err := New(nil)
 	if err != nil {

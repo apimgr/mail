@@ -21,10 +21,13 @@ var ErrLinkedTokenNotFound = errors.New("linked token not found")
 var ErrLinkedTokenConflict = errors.New("linked token conflicts with owner limits or name")
 
 // CreateLinkedToken atomically creates a linked token for an owner.
-func (db *DB) CreateLinkedToken(ctx context.Context, ownerID, name, tokenHash, tokenPrefix, tokenLast4, tokenEnc string, expiresAt sql.NullInt64, maxActive int) (OwnerTokenRecord, error) {
+func (db *DB) CreateLinkedToken(ctx context.Context, ownerID, name, scope, tokenHash, tokenPrefix, tokenLast4, tokenEnc string, expiresAt sql.NullInt64, maxActive int) (OwnerTokenRecord, error) {
 	name, err := validateLinkedTokenName(name)
 	if err != nil {
 		return OwnerTokenRecord{}, err
+	}
+	if scope != "read" && scope != "read-write" {
+		return OwnerTokenRecord{}, fmt.Errorf("linked token scope is invalid")
 	}
 	if err := validateLinkedTokenMaterial(tokenHash, tokenPrefix, tokenLast4, tokenEnc); err != nil {
 		return OwnerTokenRecord{}, err
@@ -67,13 +70,13 @@ func (db *DB) CreateLinkedToken(ctx context.Context, ownerID, name, tokenHash, t
 			return ErrLinkedTokenConflict
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO api_tokens
-			(id, owner_id, kind, name, token_hash, token_prefix, token_last4, token_enc, expires_at)
-			VALUES (?, ?, 'linked', ?, ?, ?, ?, ?, ?)`, tokenID.String(), ownerID, name,
+			(id, owner_id, kind, name, scope, token_hash, token_prefix, token_last4, token_enc, expires_at)
+			VALUES (?, ?, 'linked', ?, ?, ?, ?, ?, ?, ?)`, tokenID.String(), ownerID, name, scope,
 			tokenHash, tokenPrefix, tokenLast4, tokenEnc, nullableInt64(expiresAt)); err != nil {
 			return fmt.Errorf("insert linked token: %w", err)
 		}
 		record = OwnerTokenRecord{
-			ID: tokenID.String(), OwnerID: ownerID, Kind: "linked", Name: sql.NullString{String: name, Valid: true},
+			ID: tokenID.String(), OwnerID: ownerID, Kind: "linked", Name: sql.NullString{String: name, Valid: true}, Scope: scope,
 			TokenLast4: tokenLast4, CreatedAt: now, ExpiresAt: expiresAt,
 		}
 		return nil
@@ -206,7 +209,7 @@ func (db *DB) RevokeLinkedToken(ctx context.Context, ownerID, tokenID string) er
 	})
 }
 
-const linkedTokenSelect = `SELECT id, owner_id, kind, name, token_prefix, token_last4, created_at, last_used_at, expires_at, revoked_at FROM api_tokens`
+const linkedTokenSelect = `SELECT id, owner_id, kind, name, scope, token_prefix, token_last4, created_at, last_used_at, expires_at, revoked_at FROM api_tokens`
 
 type linkedTokenScanner interface {
 	Scan(dest ...any) error
@@ -214,7 +217,7 @@ type linkedTokenScanner interface {
 
 func scanLinkedToken(scanner linkedTokenScanner) (OwnerTokenRecord, error) {
 	var record OwnerTokenRecord
-	err := scanner.Scan(&record.ID, &record.OwnerID, &record.Kind, &record.Name, &record.TokenPrefix, &record.TokenLast4,
+	err := scanner.Scan(&record.ID, &record.OwnerID, &record.Kind, &record.Name, &record.Scope, &record.TokenPrefix, &record.TokenLast4,
 		&record.CreatedAt, &record.LastUsedAt, &record.ExpiresAt, &record.RevokedAt)
 	return record, err
 }

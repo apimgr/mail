@@ -5,8 +5,8 @@ with mode `0600`, and prints it once to stdout. Later starts log only a masked
 form. When debug mode is enabled, every `/debug/*` diagnostics route requires
 that token in an `Authorization: Bearer` header. Initial owner-token issuance
 is available at `POST /api/v1/server/preferences/tokens/primary`; a valid
-operator or owner Bearer token prevents duplicate issuance, and a strict
-per-IP rate limit applies. Primary-token authorization protects token
+operator or owner Bearer token prevents duplicate issuance, and strict
+rate limiting applies per owner for authenticated requests or per IP otherwise. Primary-token authorization protects token
 management and linked-token lifecycle operations. Linked tokens carry an
 immutable `read` or `read-write` scope; primary tokens carry `global`.
 Owner API routes enforce the required scope and return
@@ -32,16 +32,23 @@ The current scaffold normalizes trailing slashes before request-ID and path
 security middleware, emits the required baseline HTTP security headers,
 rejects path traversal patterns, applies the configured CORS policy, and uses
 a stateless
-double-submit CSRF token for server-rendered POST forms. Read, write, health,
+double-submit CSRF token for server-rendered POST forms. CSRF is enabled by
+default and supports the configured Secure-cookie mode, frontend exemption
+patterns, Bearer and WebSocket bypasses; failed validations are recorded in
+`security.log` as `security.csrf_failure` without logging token values. Read, write, health,
 global-burst, and failed-authentication limits are enforced; valid Bearer
 tokens use per-token counters and unauthenticated requests use the source
 network identity (client IP, Tor circuit, or the overlay-wide fallback).
+Persisted rate-limit keys are HMAC-SHA-256 digests keyed by the installation
+secret and scoped by endpoint class; existing identity-bearing keys are
+rekeyed during schema initialization. Failed-authentication lockout remains
+per IP. Strict token actions use per-owner buckets for authenticated owner
+tokens and cookies, and per-IP buckets otherwise.
 Invalid bearer credentials share a generic error message and wait at least
-100 ms before the response is sent. Strict token actions currently use per-IP
-limits. CORS defaults to `*`
+100 ms before the response is sent. CORS defaults to `*`
 without credentials; credentialed responses require an explicitly allowed
-origin. Strict token actions still need per-owner buckets, external cache
-fallback is not implemented, and full audit coverage remains incomplete.
+origin. External cache fallback is not implemented, and full audit coverage
+remains incomplete.
 Security-report delivery sends only encrypted report content to the configured
 security address; an explicitly empty security address falls back to an
 admin-only summary. Future mail routes must retain operator authorization.
@@ -62,8 +69,11 @@ credentials, internal paths, configuration values, and mail content must
 never appear in health responses or logs. Mail-service status is available
 through the operator-only service API, but health does not yet probe those
 services. Tor starts in an app-scoped hidden-service process when its binary is
-available; I2P and GeoIP providers are not implemented. This health response
-is not a production readiness signal.
+available. I2P defaults to enabled in an application container and can start
+`i2pd` or connect to a SAM bridge. Both overlays report lifecycle state in
+health; bootstrap may remain in progress for several minutes or report
+unavailable when the provider cannot connect. GeoIP providers are not
+implemented. This health response is not a production readiness signal.
 
 For vulnerability reports, use GitHub's private vulnerability reporting for
 the [apimgr/mail repository](https://github.com/apimgr/mail/security/advisories/new).
@@ -76,7 +86,12 @@ links to the form without a security ID for terms violations, abusive content,
 DMCA notices, and privacy requests. Setting the contact form to disabled makes
 both its GET and POST routes return 404. The security API exposes the same
 public contact/expiry details and validated PGP v4 key metadata, without the
-private admin address. The form validates the submission, stores
+private admin address. Each rendered report form receives a token containing
+its Unix issue time, a random nonce, and an HMAC-SHA256 signature keyed by the
+installation secret. Submissions must be at least three seconds old and no
+more than twelve hours old; each nonce is accepted once per process in a
+bounded in-memory set. A process restart clears that replay set. The form
+validates the submission, stores
 the report with encrypted body and contact fields, and returns a tracking ID.
 When the acknowledgment email is successfully handed to SMTP, the response
 also says that a confirmation email is on its way. The email contains only the

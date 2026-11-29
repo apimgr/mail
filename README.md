@@ -22,7 +22,9 @@ CLI. Mail records are global operator-managed resources under the reserved
 `system` owner; owner tokens do not authorize mail-stack access. Queue actions
 that need Postfix privileges require those permissions for the server process.
 Tor hidden-service hosting is managed when a Tor binary is available. The I2P
-eepsite uses a managed `i2pd` process or an existing SAM bridge when enabled;
+eepsite defaults to enabled in application containers and disabled elsewhere;
+it uses a managed `i2pd` process or an existing SAM bridge when enabled. See
+the [integration guide](docs/integrations.md) for overlay behavior.
 `--status` reads published Tor/I2P hostnames locally while public health and
 discovery honor each overlay's `expose` setting. API/CLI discovery and
 checksum-verified CLI release downloads are supported; the CLI can check and

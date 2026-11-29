@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -22,6 +23,149 @@ func TestRunHelpAndVersion(t *testing.T) {
 		if output.Len() == 0 {
 			t.Errorf("run(%q) produced no output", args)
 		}
+	}
+}
+
+func TestNormalizeCLIUpdateArgs(t *testing.T) {
+	for _, test := range []struct {
+		input string
+		want  string
+	}{
+		{input: "--update", want: "update yes"},
+		{input: "--update check", want: "update check"},
+		{input: "--update=yes", want: "update yes"},
+		{input: "--server https://mail.example --update check", want: "--server https://mail.example update check"},
+	} {
+		got := strings.Join(normalizeCLIUpdateArgs(strings.Fields(test.input)), " ")
+		if got != test.want {
+			t.Errorf("normalizeCLIUpdateArgs(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}
+
+func TestCLIUpdateMinimumVersionBlocksRequests(t *testing.T) {
+	discovery := cliDiscovery{}
+	discovery.Data.CLIMinVersion = "99.0.0"
+	err := applyCLIUpdate(t.Context(), &cliState{}, discovery, false, false, false)
+	if err == nil || !strings.Contains(err.Error(), "this CLI is too old") {
+		t.Fatalf("minimum version result = %v", err)
+	}
+}
+
+func TestFetchCLIDiscovery(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/autodiscover" || r.Method != http.MethodGet {
+			t.Errorf("discovery request = %s %s", r.Method, r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer cli-token" {
+			t.Errorf("discovery Authorization = %q", got)
+		}
+		if got := r.Header.Get("User-Agent"); got != "mail-cli/"+Version {
+			t.Errorf("discovery User-Agent = %q", got)
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"data":{"cli_versions":{"linux-amd64":{"version":"2.0.0","sha256":"abc"}},"cli_min_version":"1.0.0"}}`))
+	}))
+	defer server.Close()
+	discovery, err := fetchCLIDiscovery(t.Context(), &cliState{server: server.URL, token: "cli-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discovery.Data.CLIVersions["linux-amd64"].Version != "2.0.0" || discovery.Data.CLIMinVersion != "1.0.0" {
+		t.Fatalf("discovery result = %#v", discovery.Data)
+	}
+}
+
+func TestCLIUpdateCheckReportsWithoutInstalling(t *testing.T) {
+	discovery := cliDiscovery{}
+	discovery.Data.CLIVersions = map[string]struct {
+		Version string `json:"version"`
+		SHA256  string `json:"sha256"`
+	}{runtime.GOOS + "-" + runtime.GOARCH: {Version: "99.0.0", SHA256: strings.Repeat("a", 64)}}
+	var output bytes.Buffer
+	state := &cliState{stdout: &output, stderr: io.Discard, server: "https://mail.example"}
+	if err := applyCLIUpdate(t.Context(), state, discovery, false, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), "Update available: 99.0.0") {
+		t.Fatalf("update check output = %q", output.String())
+	}
+}
+
+func TestApplyCLIUpdateNonInstallDecisions(t *testing.T) {
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	newDiscovery := func(version, minimum string) cliDiscovery {
+		discovery := cliDiscovery{}
+		discovery.Data.CLIVersions = map[string]struct {
+			Version string `json:"version"`
+			SHA256  string `json:"sha256"`
+		}{platform: {Version: version, SHA256: strings.Repeat("a", 64)}}
+		discovery.Data.CLIMinVersion = minimum
+		return discovery
+	}
+	minimumWithoutBinary := cliDiscovery{}
+	minimumWithoutBinary.Data.CLIMinVersion = "99.0.0"
+	tests := []struct {
+		name      string
+		discovery cliDiscovery
+		force     bool
+		report    bool
+		checkOnly bool
+		wantErr   string
+		wantText  string
+	}{
+		{name: "no release", discovery: cliDiscovery{}, report: true, wantText: "No CLI update is available"},
+		{name: "current release", discovery: newDiscovery(Version, ""), report: true, wantText: "mail-cli is up to date"},
+		{name: "minimum version without binary", discovery: minimumWithoutBinary, force: true, wantErr: "no compatible CLI binary"},
+		{name: "published binary below required minimum", discovery: newDiscovery("1.0.0", "99.0.0"), force: true, wantErr: "newest available binary"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+			state := &cliState{stdout: &output, stderr: io.Discard}
+			err := applyCLIUpdate(t.Context(), state, test.discovery, test.force, test.report, test.checkOnly)
+			if test.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+					t.Fatalf("applyCLIUpdate error = %v, want text %q", err, test.wantErr)
+				}
+			} else if err != nil {
+				t.Fatalf("applyCLIUpdate: %v", err)
+			}
+			if test.wantText != "" && !strings.Contains(output.String(), test.wantText) {
+				t.Fatalf("update output = %q, want %q", output.String(), test.wantText)
+			}
+		})
+	}
+	var output bytes.Buffer
+	state := &cliState{stdout: &output, stderr: io.Discard, server: "https://mail.example"}
+	state.config.Update.Auto = false
+	if err := applyCLIUpdate(t.Context(), state, newDiscovery("99.0.0", ""), false, false, false); err != nil {
+		t.Fatalf("noninteractive update without auto-install: %v", err)
+	}
+}
+
+func TestRecordCompletedCLIUpdateWritesPrivateAuditLog(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "cli.yml")
+	var stderr bytes.Buffer
+	state := &cliState{configFile: configPath, stderr: &stderr}
+	t.Setenv("MAIL_CLI_UPDATE_COMPLETED", "1.0.0|1.1.0|linux-amd64")
+	recordCompletedCLIUpdate(state)
+	if os.Getenv("MAIL_CLI_UPDATE_COMPLETED") != "" {
+		t.Fatal("completion marker was not consumed")
+	}
+	logPath := filepath.Join(filepath.Dir(configPath), "cli.log")
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"event":"cli.update_completed"`) || !strings.Contains(string(data), `"new_version":"1.1.0"`) {
+		t.Fatalf("CLI audit log = %s", data)
+	}
+	info, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("CLI audit log permissions = %o, want 600", info.Mode().Perm())
 	}
 }
 
@@ -57,6 +201,10 @@ func TestRunUsesConfigAndCallsAbout(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/autodiscover" {
+			_, _ = w.Write([]byte(`{"ok":true,"data":{"cli_versions":{}}}`))
+			return
+		}
 		if r.URL.Path != "/api/v2/server/about" {
 			t.Errorf("request path = %q", r.URL.Path)
 		}
@@ -93,6 +241,10 @@ func TestRunImportsMailboxCSVAsTextCSV(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/autodiscover" {
+			_, _ = w.Write([]byte(`{"ok":true,"data":{"cli_versions":{}}}`))
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/users/import" {
 			t.Errorf("request = %s %s", r.Method, r.URL.Path)
 		}

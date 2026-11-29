@@ -535,6 +535,31 @@ func (l *Logger) Reopen() error {
 	return errors.Join(errs...)
 }
 
+// Rotate checks every active log file against its configured rotation policy.
+func (l *Logger) Rotate() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var errs []error
+	now := time.Now().UTC()
+	for kind, target := range l.fileTargets() {
+		if *target == nil {
+			continue
+		}
+		if err := l.rotateIfNeeded(kind, target, now); err != nil {
+			errs = append(errs, fmt.Errorf("rotate %s log: %w", kind, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Rotate checks the process-wide log files against their configured policies.
+func Rotate() error {
+	if global == nil {
+		return errors.New("logger is not initialized")
+	}
+	return global.Rotate()
+}
+
 // writeLog writes a log entry per AI.md PART 11
 // Log files MUST use raw text only (no emojis, no ANSI codes)
 func (l *Logger) writeLog(level Level, msg string, fields map[string]interface{}) {

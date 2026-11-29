@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,17 @@ import (
 
 	"github.com/apimgr/mail/src/config"
 )
+
+func TestRateLimitKeyIsOpaqueAndScopedByIdentityAndClass(t *testing.T) {
+	server := &Server{rateLimitSecret: []byte("installation secret for test")}
+	first := server.rateLimitKey("ip:192.0.2.1", "read")
+	if _, err := hex.DecodeString(first); err != nil || len(first) != 64 {
+		t.Fatalf("rate-limit key is not a SHA-256 digest: %q, err=%v", first, err)
+	}
+	if strings.Contains(first, "192.0.2.1") || first == server.rateLimitKey("ip:192.0.2.2", "read") || first == server.rateLimitKey("ip:192.0.2.1", "write") {
+		t.Fatal("rate-limit key exposed its identity or failed to scope identity and class")
+	}
+}
 
 func TestRateLimiterUsesTwoWindowCounter(t *testing.T) {
 	limiter := newRateLimiter(nil)

@@ -16,6 +16,7 @@ type Route struct {
 	OperationID        string
 	Summary            string
 	Auth               string
+	RequiredScope      string
 	Listed             bool
 	Request            any
 	RequestContentType string
@@ -85,6 +86,12 @@ func (registry *RouteRegistry) Add(route Route) {
 	if route.Auth != "none" && route.Auth != "owner" && route.Auth != "operator" && route.Auth != "token" && route.Auth != "service" {
 		panic("API route has an invalid auth tier: " + route.Auth)
 	}
+	if route.RequiredScope != "" && route.Auth != "owner" {
+		panic("API route scope requires owner authentication")
+	}
+	if route.RequiredScope != "" && route.RequiredScope != "read" && route.RequiredScope != "read-write" && route.RequiredScope != "global" {
+		panic("API route has an invalid token scope")
+	}
 	if route.Auth == "operator" || route.Auth == "service" {
 		route.Listed = false
 	}
@@ -128,13 +135,13 @@ func (s *Server) apiRouteRegistry() []Route {
 		{Method: http.MethodGet, Path: apiPath("/server/preferences/sync/import"), OperationID: "getPreferenceSyncImport", Summary: "Import browser preferences from a synchronization code", Auth: "none", Listed: true, Handler: s.handlePreferencesSyncImportAPI},
 		{Method: http.MethodPost, Path: apiPath("/server/preferences"), OperationID: "updatePreferences", Summary: "Update browser preferences", Auth: "none", Listed: true, Request: preferencesAPIRequest{}, Handler: s.handlePreferencesAPIPost},
 		{Method: http.MethodPost, Path: apiPath("/server/preferences/tokens/primary"), OperationID: "createPrimaryToken", Summary: "Issue an owner token", Auth: "none", Listed: true, SuccessStatus: http.StatusCreated, Handler: s.handleIssuePrimaryToken},
-		{Method: http.MethodGet, Path: apiPath("/server/preferences/tokens"), OperationID: "listOwnerTokens", Summary: "List owner tokens", Auth: "owner", Listed: true, Handler: s.handleListOwnerTokens},
-		{Method: http.MethodPost, Path: apiPath("/server/preferences/tokens/primary/reveal"), OperationID: "revealPrimaryToken", Summary: "Reveal the primary owner token", Auth: "owner", Listed: true, Handler: s.handleRevealPrimaryToken},
-		{Method: http.MethodPost, Path: apiPath("/server/preferences/tokens"), OperationID: "createLinkedToken", Summary: "Create a linked owner token", Auth: "owner", Listed: true, SuccessStatus: http.StatusCreated, Request: linkedTokenRequest{}, Handler: s.handleCreateLinkedToken},
-		{Method: http.MethodPost, Path: apiPath("/server/preferences/tokens/{id}/reveal"), OperationID: "revealLinkedToken", Summary: "Reveal a linked owner token", Auth: "owner", Listed: true, Handler: s.handleRevealLinkedToken},
-		{Method: http.MethodPost, Path: apiPath("/server/preferences/tokens/{id}/rotate"), OperationID: "rotateLinkedToken", Summary: "Rotate a linked owner token", Auth: "owner", Listed: true, Handler: s.handleRotateLinkedToken},
-		{Method: http.MethodPatch, Path: apiPath("/server/preferences/tokens/{id}"), OperationID: "updateLinkedToken", Summary: "Update linked owner token metadata", Auth: "owner", Listed: true, Request: map[string]any{}, Handler: s.handleUpdateLinkedToken},
-		{Method: http.MethodDelete, Path: apiPath("/server/preferences/tokens/{id}"), OperationID: "revokeLinkedToken", Summary: "Revoke a linked owner token", Auth: "owner", Listed: true, Handler: s.handleRevokeLinkedToken},
+		{Method: http.MethodGet, Path: apiPath("/server/preferences/tokens"), OperationID: "listOwnerTokens", Summary: "List owner tokens", Auth: "owner", RequiredScope: "global", Listed: true, Handler: s.handleListOwnerTokens},
+		{Method: http.MethodPost, Path: apiPath("/server/preferences/tokens/primary/reveal"), OperationID: "revealPrimaryToken", Summary: "Reveal the primary owner token", Auth: "owner", RequiredScope: "global", Listed: true, Handler: s.handleRevealPrimaryToken},
+		{Method: http.MethodPost, Path: apiPath("/server/preferences/tokens"), OperationID: "createLinkedToken", Summary: "Create a linked owner token", Auth: "owner", RequiredScope: "global", Listed: true, SuccessStatus: http.StatusCreated, Request: linkedTokenRequest{}, Handler: s.handleCreateLinkedToken},
+		{Method: http.MethodPost, Path: apiPath("/server/preferences/tokens/{id}/reveal"), OperationID: "revealLinkedToken", Summary: "Reveal a linked owner token", Auth: "owner", RequiredScope: "global", Listed: true, Handler: s.handleRevealLinkedToken},
+		{Method: http.MethodPost, Path: apiPath("/server/preferences/tokens/{id}/rotate"), OperationID: "rotateLinkedToken", Summary: "Rotate a linked owner token", Auth: "owner", RequiredScope: "global", Listed: true, Handler: s.handleRotateLinkedToken},
+		{Method: http.MethodPatch, Path: apiPath("/server/preferences/tokens/{id}"), OperationID: "updateLinkedToken", Summary: "Update linked owner token metadata", Auth: "owner", RequiredScope: "global", Listed: true, Request: linkedTokenUpdateRequest{}, Handler: s.handleUpdateLinkedToken},
+		{Method: http.MethodDelete, Path: apiPath("/server/preferences/tokens/{id}"), OperationID: "revokeLinkedToken", Summary: "Revoke a linked owner token", Auth: "owner", RequiredScope: "global", Listed: true, Handler: s.handleRevokeLinkedToken},
 		{Method: http.MethodGet, Path: apiPath("/users"), OperationID: "listMailUsers", Summary: "List virtual mailboxes", Auth: "operator", Response: mailUserListResponse{}, Parameters: mailPaginationParameters(), Handler: s.handleMailUsers},
 		{Method: http.MethodGet, Path: apiPath("/users/{id}"), OperationID: "getMailUser", Summary: "Get a virtual mailbox", Auth: "operator", Response: apiDataResponse[mailUserResponse]{}, Handler: s.handleMailUser},
 		{Method: http.MethodPost, Path: apiPath("/users"), OperationID: "createMailUser", Summary: "Create a virtual mailbox", Auth: "operator", Request: mailUserCreateRequest{}, Response: apiDataResponse[mailUserResponse]{}, SuccessStatus: http.StatusCreated, Handler: s.handleCreateMailUser},
@@ -234,8 +241,20 @@ func mailLogParameters() []RouteParameter {
 
 func (s *Server) mountAPIRoute(router chi.Router, route Route, path string) {
 	handler := http.Handler(route.Handler)
-	if route.Auth == "operator" {
+	switch route.Auth {
+	case "operator":
 		handler = s.requireOperatorToken(handler)
+	case "owner":
+		required := route.RequiredScope
+		if required == "" {
+			switch route.Method {
+			case http.MethodGet, http.MethodHead, http.MethodOptions:
+				required = "read"
+			default:
+				required = "read-write"
+			}
+		}
+		handler = s.requireOwnerScope(handler, required)
 	}
 	if route.OperationID == "mcpEndpoint" {
 		router.Handle(path, handler)

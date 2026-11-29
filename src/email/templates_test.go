@@ -89,8 +89,8 @@ func TestTemplateValidationRejectsEmptySubjectBodyAndUnknownVariables(t *testing
 
 func TestEmbeddedDefaultTemplatesValidate(t *testing.T) {
 	manager := NewTemplates("", nil)
-	if len(manager.Names()) != 17 {
-		t.Fatalf("embedded template count = %d, want 17", len(manager.Names()))
+	if len(manager.Names()) != 20 {
+		t.Fatalf("embedded template count = %d, want 20", len(manager.Names()))
 	}
 	for _, name := range manager.Names() {
 		if _, err := ValidateTemplate(name, templateDefaults[name]); err != nil {

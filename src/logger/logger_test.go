@@ -132,6 +132,42 @@ func TestRotationAndRetention(t *testing.T) {
 	}
 }
 
+func TestScheduledRotationAppliesConfiguredPolicy(t *testing.T) {
+	logDir := t.TempDir()
+	l, err := New(Config{Level: "info", LogDir: logDir, Policies: map[string]LogPolicy{
+		"server": {Rotate: "daily", Keep: "1"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	l.writeLog(InfoLevel, "scheduled rotation", nil)
+	old := time.Now().UTC().Add(-48 * time.Hour)
+	if err := os.Chtimes(filepath.Join(logDir, "server.log"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Rotate(); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(logDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotated := 0
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), "server.log.") {
+			rotated++
+		}
+	}
+	if rotated != 1 {
+		t.Fatalf("scheduled rotation retained %d rotated server logs, want 1", rotated)
+	}
+	current, err := os.ReadFile(filepath.Join(logDir, "server.log"))
+	if err != nil || len(current) != 0 {
+		t.Fatalf("scheduled rotation current log = %q, %v; want empty", current, err)
+	}
+}
+
 func TestReopenSwitchesToCurrentPath(t *testing.T) {
 	logDir := t.TempDir()
 	l, err := New(Config{Level: "info", LogDir: logDir, Disabled: map[string]bool{"debug": false}})

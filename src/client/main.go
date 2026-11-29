@@ -99,6 +99,7 @@ func main() {
 }
 
 func run(args []string, stdout, stderr io.Writer) error {
+	args = normalizeCLIUpdateArgs(args)
 	name := filepath.Base(os.Args[0])
 	for i, arg := range args {
 		if arg == "--shell" {
@@ -111,6 +112,24 @@ func run(args []string, stdout, stderr io.Writer) error {
 	root := newRootCommand(stdout, stderr)
 	root.SetArgs(args)
 	return root.Execute()
+}
+
+func normalizeCLIUpdateArgs(args []string) []string {
+	for index, arg := range args {
+		if arg == "--update" {
+			result := append([]string(nil), args[:index]...)
+			result = append(result, "update")
+			if index+1 < len(args) && (args[index+1] == "check" || args[index+1] == "yes") {
+				return append(result, args[index+1:]...)
+			}
+			return append(result, append([]string{"yes"}, args[index+1:]...)...)
+		}
+		if strings.HasPrefix(arg, "--update=") {
+			result := append([]string(nil), args[:index]...)
+			return append(result, append([]string{"update", strings.TrimPrefix(arg, "--update=")}, args[index+1:]...)...)
+		}
+	}
+	return args
 }
 
 func loadConfig(path string) (cliConfig, error) {

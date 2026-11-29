@@ -78,7 +78,134 @@ func TestHealthAboutVersionRoutesAndSecurityHeaders(t *testing.T) {
 			if (tc.path == "/api/healthz" || tc.path == "/api/v1/server/healthz") && body["status"] != "unhealthy" {
 				t.Fatalf("health status = %v", body["status"])
 			}
+			if tc.path == "/api/healthz" || tc.path == "/api/v1/server/healthz" {
+				features, ok := body["features"].(map[string]any)
+				cache, cacheOK := features["cache"].(map[string]any)
+				if !ok || !cacheOK || cache["fallback"] != false {
+					t.Fatalf("health cache fallback = %#v", features["cache"])
+				}
+			}
 		})
+	}
+}
+
+func TestHealthProjectUsesConfiguredBranding(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.Branding.Title = "Mail Operations"
+	cfg.Server.Branding.Tagline = "Operator managed mail"
+	cfg.Server.Branding.Description = "Mail service administration for this deployment."
+	server := New(cfg, nil)
+	got := server.buildHealthResponse(httptest.NewRequest(http.MethodGet, "/server/healthz", nil)).Project
+	if got.Name != cfg.Server.Branding.Title || got.Tagline != cfg.Server.Branding.Tagline || got.Description != cfg.Server.Branding.Description {
+		t.Fatalf("health project branding = %#v", got)
+	}
+}
+
+func TestTorHealthStateUsesLifecycleContract(t *testing.T) {
+	for _, test := range []struct{ input, want string }{
+		{"disabled", "disabled"},
+		{"no_provider", "no_provider"},
+		{"starting", "starting"},
+		{"building", "building"},
+		{"healthy", "running"},
+		{"unavailable", "error"},
+	} {
+		if got := torHealthState(test.input); got != test.want {
+			t.Errorf("torHealthState(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}
+
+func TestTrustedProxyBaseURLPrefixesRoutesAssetsAndRedirects(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.TrustedProxies.Additional = []string{"127.0.0.1/32"}
+	handler := New(cfg, nil).Handler()
+
+	request := httptest.NewRequest(http.MethodGet, "/myproject/server/about", nil)
+	request.RemoteAddr = "127.0.0.1:43122"
+	request.Host = "backend.internal"
+	request.Header.Set("X-Forwarded-Prefix", "/myproject")
+	request.Header.Set("X-Forwarded-Host", "mail.example.test")
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("Accept", "text/html")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("prefixed route status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	for _, expected := range []string{
+		"href=\"/myproject/static/css/app.css?",
+		"href=\"/myproject/server/preferences\"",
+		"https://mail.example.test/myproject/server/about",
+	} {
+		if !strings.Contains(recorder.Body.String(), expected) {
+			t.Errorf("prefixed page does not contain %q", expected)
+		}
+	}
+
+	redirect := httptest.NewRequest(http.MethodGet, "/myproject/server/about/", nil)
+	redirect.RemoteAddr = "127.0.0.1:43122"
+	redirect.Host = "backend.internal"
+	redirect.Header.Set("X-Forwarded-Prefix", "/myproject")
+	redirectRecorder := httptest.NewRecorder()
+	handler.ServeHTTP(redirectRecorder, redirect)
+	if redirectRecorder.Code != http.StatusMovedPermanently || redirectRecorder.Header().Get("Location") != "/myproject/server/about" {
+		t.Fatalf("prefixed trailing-slash redirect = %d %q", redirectRecorder.Code, redirectRecorder.Header().Get("Location"))
+	}
+
+	for route, expected := range map[string][]string{
+		"/myproject/manifest.json": {`"start_url": "/myproject/?source=pwa"`, `"scope": "/myproject/"`, `"src": "/myproject/static/icons/mail.svg"`},
+		"/myproject/sw.js":         {`const BASE_URL = "/myproject"`, `appPath("/static/css/app.css`},
+	} {
+		request := httptest.NewRequest(http.MethodGet, route, nil)
+		request.RemoteAddr = "127.0.0.1:43122"
+		request.Host = "backend.internal"
+		request.Header.Set("X-Forwarded-Prefix", "/myproject")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Errorf("%s status = %d, want %d", route, recorder.Code, http.StatusOK)
+		}
+		for _, value := range expected {
+			if !strings.Contains(recorder.Body.String(), value) {
+				t.Errorf("%s body does not contain %q", route, value)
+			}
+		}
+	}
+}
+
+func TestUntrustedProxyHeadersDoNotControlPublicURL(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.FQDN = "configured.internal"
+	server := New(cfg, nil)
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request.RemoteAddr = "198.51.100.9:43122"
+	request.Host = "public.example.test"
+	request.Header.Set("X-Forwarded-Host", "attacker.example")
+	request.Header.Set("X-Forwarded-Prefix", "/attacker")
+	if got := server.buildPublicURL(request, "/server/about"); got != "http://public.example.test/server/about" {
+		t.Fatalf("untrusted proxy URL = %q", got)
+	}
+}
+
+func TestTrustedProxyNetworksFollowConfiguredRanges(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.Address = "192.0.2.10"
+	server := New(cfg, nil)
+	for _, test := range []struct {
+		peer string
+		want bool
+	}{
+		{peer: "10.20.30.40:9000", want: true},
+		{peer: "192.0.2.44:9000", want: true},
+		{peer: "192.0.3.44:9000", want: false},
+		{peer: "203.0.113.44:9000", want: false},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request.RemoteAddr = test.peer
+		if got := server.isTrustedProxy(request); got != test.want {
+			t.Errorf("isTrustedProxy(%q) = %t, want %t", test.peer, got, test.want)
+		}
 	}
 }
 
@@ -198,8 +325,8 @@ func TestPreferencesLanguageSelectorShowsAutomaticDetectionAndNativeNames(t *tes
 	if !strings.Contains(body, "Automatique (Français)") || !strings.Contains(body, `value="fr" lang="fr"`) || !strings.Contains(body, `value="ar" lang="ar"`) {
 		t.Fatalf("language selector does not expose automatic detection and native language metadata: %s", body)
 	}
-	if !strings.Contains(body, `name="theme" value="light"`) || !strings.Contains(body, `aria-label="Clair"`) || !strings.Contains(body, `<span>Clair</span>`) || !strings.Contains(body, `class="theme-icon"`) {
-		t.Fatalf("theme toggle does not name its server-computed target mode: %s", body)
+	if !strings.Contains(body, `<select id="theme" name="theme">`) || !strings.Contains(body, `<option value="dark"`) || strings.Contains(body, `class="theme-icon"`) {
+		t.Fatalf("Preferences must expose its theme control without the header theme form: %s", body)
 	}
 	if !strings.Contains(body, `class="preferences-link active" href="/server/preferences" aria-current="page"`) {
 		t.Fatalf("current Preferences navigation link has invalid or incomplete attributes: %s", body)
@@ -306,6 +433,26 @@ func TestAboutPageDescribesProjectAndFeatures(t *testing.T) {
 	}
 }
 
+func TestAboutPageUsesConfiguredBranding(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Server.Branding.Title = "Mail Control"
+	cfg.Server.Branding.Tagline = "Mail operations for small teams"
+	cfg.Server.Branding.Description = "A deployment-specific mail administration service."
+	handler := New(cfg, nil).router
+	request := httptest.NewRequest(http.MethodGet, "/server/about", nil)
+	request.Header.Set("Accept", "text/html")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("about page status = %d, want %d", recorder.Code, http.StatusOK)
+	}
+	for _, expected := range []string{cfg.Server.Branding.Title, cfg.Server.Branding.Tagline, cfg.Server.Branding.Description} {
+		if !strings.Contains(recorder.Body.String(), expected) {
+			t.Errorf("about page is missing configured branding %q", expected)
+		}
+	}
+}
+
 func TestLanguagePreferencesAndShareableOverride(t *testing.T) {
 	handler := New(&config.Config{}, nil).router
 	consentValue := url.PathEscape(`{"essential":true,"preferences":true,"analytics":false,"timestamp":1704067200}`)
@@ -338,13 +485,13 @@ func TestLanguagePreferencesAndShareableOverride(t *testing.T) {
 
 	csrfToken := "csrf-test-token-012345678901234567890123"
 	values := url.Values{"csrf_token": {csrfToken}, "lang": {"fr"}, "theme": {"dark"}}
-	request = httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(values.Encode()))
+	request = httptest.NewRequest(http.MethodPost, "/server/preferences?redirect=%2Fserver%2Fabout", strings.NewReader(values.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrfToken})
 	request.AddCookie(&http.Cookie{Name: "cookie_consent", Value: consentValue})
 	recorder = httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusSeeOther || recorder.Header().Get("Location") != "/server/preferences" {
+	if recorder.Code != http.StatusSeeOther || recorder.Header().Get("Location") != "/server/about" {
 		t.Fatalf("preference save status/location = %d/%q", recorder.Code, recorder.Header().Get("Location"))
 	}
 	seen := map[string]bool{}
@@ -356,7 +503,7 @@ func TestLanguagePreferencesAndShareableOverride(t *testing.T) {
 	}
 
 	values = url.Values{"csrf_token": {csrfToken}, "lang": {"auto"}, "theme": {"auto"}}
-	request = httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(values.Encode()))
+	request = httptest.NewRequest(http.MethodPost, "/server/preferences?redirect=%2Fserver%2Fabout", strings.NewReader(values.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrfToken})
 	request.AddCookie(&http.Cookie{Name: "cookie_consent", Value: consentValue})
@@ -410,6 +557,53 @@ func TestCSRFProtectionForFrontendForms(t *testing.T) {
 	handler.ServeHTTP(accepted, request)
 	if accepted.Code != http.StatusSeeOther {
 		t.Fatalf("valid CSRF token status = %d", accepted.Code)
+	}
+}
+
+func TestCSRFValidatedTokenIsAvailableToRenderedPost(t *testing.T) {
+	token := "csrf-test-token-012345678901234567890123"
+	form := url.Values{"csrf_token": {token}}
+	request := httptest.NewRequest(http.MethodPost, "/server/about", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: token})
+	response := httptest.NewRecorder()
+	handler := (&Server{}).csrfMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(csrfTokenFromContext(r.Context())))
+	}))
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || response.Body.String() != token {
+		t.Fatalf("validated CSRF token context = status %d, body %q", response.Code, response.Body.String())
+	}
+}
+
+func TestCSRFBearerWebSocketDisabledAndExemptBypasses(t *testing.T) {
+	disabled := false
+	enabled := true
+	for _, tc := range []struct {
+		name   string
+		path   string
+		header string
+		value  string
+		cfg    *config.Config
+	}{
+		{name: "bearer", path: "/server/about", header: "Authorization", value: "Bearer token"},
+		{name: "websocket", path: "/server/about", header: "Upgrade", value: "websocket"},
+		{name: "disabled", path: "/server/about", cfg: &config.Config{Server: config.ServerConfig{CSRF: config.CSRFConfig{Enabled: &disabled}}}},
+		{name: "configured exemption", path: "/server/webhook/callback", cfg: &config.Config{Server: config.ServerConfig{CSRF: config.CSRFConfig{Enabled: &enabled, ExemptPaths: []string{"/server/webhook/*"}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			request := httptest.NewRequest(http.MethodPost, tc.path, nil)
+			if tc.header != "" {
+				request.Header.Set(tc.header, tc.value)
+			}
+			response := httptest.NewRecorder()
+			server := &Server{cfg: tc.cfg}
+			server.csrfMiddleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true })).ServeHTTP(response, request)
+			if response.Code != http.StatusOK || !called {
+				t.Fatalf("bypass status/called = %d/%v", response.Code, called)
+			}
+		})
 	}
 }
 
@@ -586,6 +780,53 @@ func TestOperatorHeaderAndFooterCustomization(t *testing.T) {
 	}
 }
 
+func TestPreferenceExportURLUsesOriginRelativeFallback(t *testing.T) {
+	query := "lang=fr&theme=dark"
+	for _, test := range []struct {
+		name     string
+		absolute string
+		basePath string
+		want     string
+	}{
+		{name: "resolved public host", absolute: "https://mail.example.com/server/preferences/sync/import?" + query, basePath: "/proxy", want: "https://mail.example.com/server/preferences/sync/import?" + query},
+		{name: "unresolved public host", basePath: "/proxy", want: "/proxy/server/preferences/sync/import?" + query},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := preferenceExportURL(test.absolute, test.basePath, query); got != test.want {
+				t.Fatalf("preferenceExportURL() = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestPreferenceReadAndExportResponsesUseEndpointFields(t *testing.T) {
+	handler := New(&config.Config{}, nil).router
+	for _, test := range []struct {
+		path     string
+		wantKeys []string
+	}{
+		{path: "/api/v1/server/preferences", wantKeys: []string{"theme", "lang", "prefs"}},
+		{path: "/api/v1/server/preferences/sync", wantKeys: []string{"theme", "lang", "prefs", "url", "code"}},
+	} {
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, test.path, nil))
+		var payload struct {
+			Data map[string]json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("%s response is invalid JSON: %v", test.path, err)
+		}
+		if response.Code != http.StatusOK || len(payload.Data) != len(test.wantKeys) {
+			t.Fatalf("%s status/fields = %d/%v", test.path, response.Code, payload.Data)
+		}
+		for _, key := range test.wantKeys {
+			if _, ok := payload.Data[key]; !ok {
+				t.Errorf("%s response is missing %q: %s", test.path, key, response.Body.String())
+			}
+		}
+	}
+}
+
 func TestPreferenceSyncImportGateAndReset(t *testing.T) {
 	handler := New(&config.Config{}, nil).router
 	emptyImport := httptest.NewRecorder()
@@ -623,14 +864,14 @@ func TestPreferenceSyncImportGateAndReset(t *testing.T) {
 	}
 
 	csrf := "csrf-test-token-012345678901234567890123"
-	values := url.Values{"csrf_token": {csrf}, "action": {"reset"}}
+	values := url.Values{"csrf_token": {csrf}, "action": {"reset"}, "redirect": {"/server/about"}}
 	request = httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(values.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	reset := httptest.NewRecorder()
 	handler.ServeHTTP(reset, request)
-	if reset.Code != http.StatusSeeOther || reset.Header().Get("Clear-Site-Data") != `"storage"` {
-		t.Fatalf("reset status/header = %d/%q", reset.Code, reset.Header().Get("Clear-Site-Data"))
+	if reset.Code != http.StatusSeeOther || reset.Header().Get("Clear-Site-Data") != `"storage"` || reset.Header().Get("Cache-Control") != "no-store" || reset.Header().Get("Location") != "/server/about" || reset.Body.Len() != 0 {
+		t.Fatalf("reset status/headers/body = %d/%q/%q/%q/%q", reset.Code, reset.Header().Get("Clear-Site-Data"), reset.Header().Get("Cache-Control"), reset.Header().Get("Location"), reset.Body.String())
 	}
 	for _, cookie := range reset.Result().Cookies() {
 		if cookie.Name == csrfCookieName {
@@ -641,7 +882,7 @@ func TestPreferenceSyncImportGateAndReset(t *testing.T) {
 
 func TestPreferenceSyncDirectValuesAndProxyCookieAttributes(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.Server.TrustedProxies = []string{"127.0.0.1/32"}
+	cfg.Server.TrustedProxies.Additional = []string{"127.0.0.1/32"}
 	handler := New(cfg, nil).router
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/preferences/sync/import?theme=light&code=", nil)
 	request.URL.RawQuery = "theme=light&code=" + url.QueryEscape(base64.RawURLEncoding.EncodeToString([]byte("theme=dark&lang=fr")))
@@ -683,8 +924,8 @@ func TestPreferencesWebSaveAlwaysRedirectsAndIgnoresCode(t *testing.T) {
 	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusSeeOther {
-		t.Fatalf("empty preferences save status = %d", response.Code)
+	if response.Code != http.StatusSeeOther || response.Body.Len() != 0 {
+		t.Fatalf("empty preferences save status/body = %d/%q", response.Code, response.Body.String())
 	}
 	values := url.Values{"csrf_token": {csrf}, "code": {"theme=light&lang=fr"}}
 	request = httptest.NewRequest(http.MethodPost, "/server/preferences", strings.NewReader(values.Encode()))
@@ -693,13 +934,28 @@ func TestPreferencesWebSaveAlwaysRedirectsAndIgnoresCode(t *testing.T) {
 	request.AddCookie(&http.Cookie{Name: "cookie_consent", Value: url.PathEscape(`{"essential":true,"preferences":true,"analytics":false,"timestamp":1704067200}`)})
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusSeeOther {
-		t.Fatalf("save with only code status = %d", response.Code)
+	if response.Code != http.StatusSeeOther || response.Body.Len() != 0 {
+		t.Fatalf("save with only code status/body = %d/%q", response.Code, response.Body.String())
 	}
 	for _, cookie := range response.Result().Cookies() {
 		if cookie.Name == "theme" || cookie.Name == "lang" {
 			t.Fatalf("save applied control code as preference: %#v", cookie)
 		}
+	}
+	request = httptest.NewRequest(http.MethodPost, "/server/preferences/sync", strings.NewReader("code=not-a-code"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("X-CSRF-Token", csrf)
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusSeeOther || response.Body.Len() != 0 {
+		t.Fatalf("sync form status/body = %d/%q", response.Code, response.Body.String())
+	}
+	request = httptest.NewRequest(http.MethodGet, "/server/preferences/sync/import?theme=light", nil)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusSeeOther || response.Body.Len() != 0 {
+		t.Fatalf("sync import status/body = %d/%q", response.Code, response.Body.String())
 	}
 }
 
@@ -727,7 +983,7 @@ func TestPreferenceSyncDecoderAndSafeRedirect(t *testing.T) {
 
 func TestPublicDiscoveryResources(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.Server.TrustedProxies = []string{"127.0.0.1/32"}
+	cfg.Server.TrustedProxies.Additional = []string{"127.0.0.1/32"}
 	handler := New(cfg, nil).router
 	for _, tc := range []struct{ path, contentType, contains string }{
 		{"/.well-known/security.txt", "text/plain; charset=utf-8", "https://mail.example/server/security/policy"},
@@ -940,7 +1196,7 @@ func TestCORSDomainAndTrustedProxyOrigins(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Server.CORS.AllowedOrigins = nil
 	cfg.Server.CORS.AllowCredentials = true
-	cfg.Server.TrustedProxies = []string{"127.0.0.1/32"}
+	cfg.Server.TrustedProxies.Additional = []string{"127.0.0.1/32"}
 	handler := New(cfg, nil).router
 
 	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/about", nil)

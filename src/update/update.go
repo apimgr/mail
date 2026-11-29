@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -374,6 +375,10 @@ func compareVersions(left, right string) int {
 	return 0
 }
 
+// CompareVersions reports -1 when left is older, 1 when newer, and 0 when
+// their numeric version components match.
+func CompareVersions(left, right string) int { return compareVersions(left, right) }
+
 func sameTag(left, right string) bool {
 	return strings.TrimPrefix(strings.TrimSpace(left), "v") == strings.TrimPrefix(strings.TrimSpace(right), "v")
 }
@@ -464,6 +469,61 @@ func Install(ctx context.Context, release *Release) error {
 	}
 	if err := replaceBinary(current, binPath); err != nil {
 		return err
+	}
+	return restartSelf()
+}
+
+// InstallCLI downloads a CLI binary from the authenticated server discovery
+// result, verifies its published SHA-256, replaces the installed executable,
+// and re-executes it with the current arguments.
+func InstallCLI(ctx context.Context, binaryURL, expectedHash string) error {
+	parsed, err := url.Parse(binaryURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
+		return fmt.Errorf("CLI update requires an absolute HTTPS download URL")
+	}
+	if len(expectedHash) != sha256.Size*2 {
+		return fmt.Errorf("CLI update checksum is invalid")
+	}
+	if _, err := hex.DecodeString(expectedHash); err != nil {
+		return fmt.Errorf("CLI update checksum is invalid")
+	}
+	base := filepath.Join(os.TempDir(), "apimgr")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return fmt.Errorf("create CLI update temp directory: %w", err)
+	}
+	directory, err := os.MkdirTemp(base, "mail-")
+	if err != nil {
+		return fmt.Errorf("create CLI update temp directory: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(directory) }()
+	binaryPath := filepath.Join(directory, "cli.update.tmp")
+	if err := download(ctx, binaryURL, binaryPath); err != nil {
+		return err
+	}
+	if err := verify(binaryPath, expectedHash); err != nil {
+		return fmt.Errorf("verify CLI update checksum: %w", err)
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Chmod(binaryPath, 0o755); err != nil {
+			return fmt.Errorf("set CLI update permissions: %w", err)
+		}
+	}
+	current, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("locate installed CLI: %w", err)
+	}
+	current, err = filepath.EvalSymlinks(current)
+	if err != nil {
+		return fmt.Errorf("resolve installed CLI path: %w", err)
+	}
+	if err := replaceBinary(current, binaryPath); err != nil {
+		if errors.Is(err, os.ErrPermission) {
+			return fmt.Errorf("you do not have permission to update %s; ask your admin or move the binary to a writable path", current)
+		}
+		return fmt.Errorf("replace CLI binary: %w", err)
+	}
+	if err := os.RemoveAll(directory); err != nil {
+		return fmt.Errorf("clean CLI update temp directory: %w", err)
 	}
 	return restartSelf()
 }
@@ -664,6 +724,9 @@ func download(ctx context.Context, url, path string) error {
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download returned %s", resp.Status)
+	}
+	if resp.Request == nil || resp.Request.URL == nil || resp.Request.URL.Scheme != "https" {
+		return fmt.Errorf("download did not remain on HTTPS")
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {

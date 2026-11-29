@@ -16,11 +16,19 @@ import (
 
 type linkedTokenRequest struct {
 	Name      *string `json:"name"`
+	Scope     *string `json:"scope"`
+	Expires   *string `json:"expires"`
+	ExpiresOn *string `json:"expires_on"`
+}
+
+type linkedTokenUpdateRequest struct {
+	Name      *string `json:"name"`
 	Expires   *string `json:"expires"`
 	ExpiresOn *string `json:"expires_on"`
 }
 
 func (s *Server) requirePrimaryTokenOwner(w http.ResponseWriter, r *http.Request) (database.OwnerTokenIdentity, bool) {
+	started := time.Now()
 	if s.authFailureLocked(w, r) {
 		return database.OwnerTokenIdentity{}, false
 	}
@@ -30,8 +38,7 @@ func (s *Server) requirePrimaryTokenOwner(w http.ResponseWriter, r *http.Request
 		return database.OwnerTokenIdentity{}, false
 	}
 	if !ok {
-		s.recordAuthFailure(r)
-		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "UNAUTHORIZED", "message": "Invalid credentials"})
+		s.writeInvalidCredentials(w, r, started, `Bearer error="invalid_token"`)
 		return database.OwnerTokenIdentity{}, false
 	}
 	if identity.Kind != "primary" {
@@ -53,6 +60,22 @@ func decodeLinkedTokenRequest(w http.ResponseWriter, r *http.Request) (linkedTok
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "message": "Invalid request body"})
 		return linkedTokenRequest{}, false
+	}
+	return body, true
+}
+
+func decodeLinkedTokenUpdateRequest(w http.ResponseWriter, r *http.Request) (linkedTokenUpdateRequest, bool) {
+	var body linkedTokenUpdateRequest
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "message": "Invalid request body"})
+		return linkedTokenUpdateRequest{}, false
+	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "message": "Invalid request body"})
+		return linkedTokenUpdateRequest{}, false
 	}
 	return body, true
 }
@@ -115,7 +138,7 @@ func linkedTokenResponse(record database.OwnerTokenRecord) map[string]any {
 		name = record.Name.String
 	}
 	return map[string]any{
-		"id": record.ID, "kind": record.Kind, "name": name,
+		"id": record.ID, "kind": record.Kind, "name": name, "scope": record.Scope,
 		"token_masked": "own_" + strings.Repeat("•", 24) + record.TokenLast4,
 		"created_at":   time.Unix(record.CreatedAt, 0).UTC().Format(time.RFC3339),
 		"last_used_at": nullableTimestamp(record.LastUsedAt), "expires_at": nullableTimestamp(record.ExpiresAt),
@@ -140,6 +163,14 @@ func (s *Server) handleCreateLinkedToken(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "message": "Name must contain 1 to 64 characters"})
 		return
 	}
+	scope := "read-write"
+	if body.Scope != nil {
+		scope = strings.TrimSpace(*body.Scope)
+	}
+	if scope != "read" && scope != "read-write" {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "message": "Scope must be read or read-write"})
+		return
+	}
 	expiresAt, err := linkedTokenExpiry(body.Expires, body.ExpiresOn, time.Now())
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "VALIDATION_FAILED", "message": err.Error()})
@@ -159,7 +190,7 @@ func (s *Server) handleCreateLinkedToken(w http.ResponseWriter, r *http.Request)
 	if maxLinked < 1 {
 		maxLinked = 25
 	}
-	record, err := s.db.CreateLinkedToken(r.Context(), identity.OwnerID, name, hashOwnerToken(token), token[:12], token[len(token)-4:], encrypted, expiresAt, maxLinked)
+	record, err := s.db.CreateLinkedToken(r.Context(), identity.OwnerID, name, scope, hashOwnerToken(token), token[:12], token[len(token)-4:], encrypted, expiresAt, maxLinked)
 	if errors.Is(err, database.ErrLinkedTokenConflict) {
 		writeJSON(w, http.StatusConflict, map[string]any{"ok": false, "error": "CONFLICT", "message": "The token name is already used or the linked token limit has been reached"})
 		return
@@ -250,7 +281,7 @@ func (s *Server) handleUpdateLinkedToken(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	body, ok := decodeLinkedTokenRequest(w, r)
+	body, ok := decodeLinkedTokenUpdateRequest(w, r)
 	if !ok {
 		return
 	}
