@@ -52,6 +52,7 @@ type SchedulerTaskState struct {
 	LastError  string
 	RunCount   int64
 	FailCount  int64
+	RetryCount int
 }
 
 // Connect establishes database connections based on configuration
@@ -525,7 +526,7 @@ func (db *DB) LoadSchedulerTasks(ctx context.Context) (map[string]SchedulerTaskS
 	defer cancel()
 	rows, err := db.ServerReadDB.QueryContext(ctx, `SELECT id, name, enabled, schedule,
 		COALESCE(last_run, 0), COALESCE(next_run, 0), COALESCE(last_status, ''),
-		COALESCE(last_error, ''), run_count, fail_count FROM scheduler_tasks`)
+		COALESCE(last_error, ''), run_count, fail_count, retry_count FROM scheduler_tasks`)
 	if err != nil {
 		return nil, fmt.Errorf("load scheduler tasks: %w", err)
 	}
@@ -536,7 +537,7 @@ func (db *DB) LoadSchedulerTasks(ctx context.Context) (map[string]SchedulerTaskS
 		var enabled int
 		if err := rows.Scan(&state.ID, &state.Name, &enabled, &state.Schedule,
 			&state.LastRun, &state.NextRun, &state.LastStatus, &state.LastError,
-			&state.RunCount, &state.FailCount); err != nil {
+			&state.RunCount, &state.FailCount, &state.RetryCount); err != nil {
 			return nil, fmt.Errorf("scan scheduler task: %w", err)
 		}
 		state.Enabled = enabled != 0
@@ -557,15 +558,16 @@ func (db *DB) SaveSchedulerTask(ctx context.Context, state SchedulerTaskState) e
 		enabled = 1
 	}
 	statement := `INSERT INTO scheduler_tasks
-			(id, name, enabled, schedule, last_run, next_run, last_status, last_error, run_count, fail_count)
-			VALUES (?, ?, ?, ?, NULLIF(?, 0), NULLIF(?, 0), ?, ?, ?, ?)
+			(id, name, enabled, schedule, last_run, next_run, last_status, last_error, run_count, fail_count, retry_count)
+			VALUES (?, ?, ?, ?, NULLIF(?, 0), NULLIF(?, 0), ?, ?, ?, ?, ?)
 			ON CONFLICT(id) DO UPDATE SET name = excluded.name, enabled = excluded.enabled,
 			schedule = excluded.schedule, last_run = excluded.last_run, next_run = excluded.next_run,
 			last_status = excluded.last_status, last_error = excluded.last_error,
-			run_count = excluded.run_count, fail_count = excluded.fail_count`
+			run_count = excluded.run_count, fail_count = excluded.fail_count,
+			retry_count = excluded.retry_count`
 	return db.WithTransaction(ctx, db.ServerDB, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, statement, state.ID, state.Name, enabled, state.Schedule,
-			state.LastRun, state.NextRun, state.LastStatus, state.LastError, state.RunCount, state.FailCount); err != nil {
+			state.LastRun, state.NextRun, state.LastStatus, state.LastError, state.RunCount, state.FailCount, state.RetryCount); err != nil {
 			return fmt.Errorf("save scheduler task %q: %w", state.ID, err)
 		}
 		return nil

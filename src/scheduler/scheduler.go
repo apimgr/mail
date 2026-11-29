@@ -483,6 +483,9 @@ func (s *Scheduler) RegisterTask(id, name, schedule string, handler TaskHandler,
 		task.LastStatus = saved.LastStatus
 		task.LastError = saved.LastError
 		if saved.Schedule == schedule && saved.NextRun > 0 {
+			if saved.RetryCount >= 0 && saved.RetryCount < 3 {
+				task.RetryCount = saved.RetryCount
+			}
 			savedNextRun := time.Unix(saved.NextRun, 0)
 			if nextRun, valid := validSavedNextRun(id, schedule, savedNextRun, time.Now(), s.catchUp); valid {
 				task.NextRun = nextRun
@@ -840,7 +843,7 @@ func schedulerState(task *Task) database.SchedulerTaskState {
 	state := database.SchedulerTaskState{
 		ID: task.ID, Name: task.Name, Enabled: task.Enabled, Schedule: task.Schedule,
 		LastStatus: task.LastStatus, LastError: task.LastError,
-		RunCount: task.RunCount, FailCount: task.FailCount,
+		RunCount: task.RunCount, FailCount: task.FailCount, RetryCount: task.RetryCount,
 	}
 	if !task.LastRun.IsZero() {
 		state.LastRun = task.LastRun.Unix()

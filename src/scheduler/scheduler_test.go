@@ -497,6 +497,26 @@ func TestSchedulerRetriesConfiguredFailuresWithExponentialBackoff(t *testing.T) 
 	}
 }
 
+func TestRegisterTaskRestoresPersistedRetryAttempt(t *testing.T) {
+	nextRun := time.Now().Add(time.Hour).Truncate(time.Second)
+	scheduler := &Scheduler{
+		loaded: map[string]database.SchedulerTaskState{
+			"blocklist_update": {
+				ID: "blocklist_update", Name: "Blocklist Update", Enabled: true,
+				Schedule: "@every 1h", NextRun: nextRun.Unix(), LastStatus: "failed", RetryCount: 2,
+			},
+		},
+		handlers: make(map[string]TaskHandler), tasks: make(map[string]*Task),
+		location: time.UTC, catchUp: time.Hour,
+	}
+	scheduler.RegisterTask("blocklist_update", "Blocklist Update", "@every 1h", func(context.Context) error {
+		return nil
+	}, true)
+	if task := scheduler.tasks["blocklist_update"]; task.RetryCount != 2 {
+		t.Fatalf("restored retry count = %d, want 2", task.RetryCount)
+	}
+}
+
 func TestSchedulerUsesConfiguredTimezoneCatchUpAndTaskPolicies(t *testing.T) {
 	backupEnabled := false
 	healthEnabled := false

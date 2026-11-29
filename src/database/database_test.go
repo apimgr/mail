@@ -470,13 +470,20 @@ func TestSchedulerStatePersistenceAndHistory(t *testing.T) {
 			t.Errorf("close database: %v", err)
 		}
 	})
+	if _, err := db.ServerDB.Exec(`CREATE TABLE scheduler_tasks (
+		id TEXT PRIMARY KEY, name TEXT NOT NULL, task_type TEXT NOT NULL DEFAULT 'global',
+		enabled INTEGER NOT NULL DEFAULT 1, schedule TEXT NOT NULL, last_run INTEGER,
+		next_run INTEGER, last_status TEXT, last_error TEXT, run_count INTEGER NOT NULL DEFAULT 0,
+		fail_count INTEGER NOT NULL DEFAULT 0, locked_by TEXT, locked_at INTEGER)`); err != nil {
+		t.Fatalf("create pre-retry scheduler schema: %v", err)
+	}
 	if err := db.EnsureSchema(); err != nil {
 		t.Fatal(err)
 	}
 	state := SchedulerTaskState{
 		ID: "healthcheck_self", Name: "Self Health Check", Enabled: true,
 		Schedule: "@every 5m", LastRun: 1_700_000_000, NextRun: 1_700_000_300,
-		LastStatus: "success", RunCount: 8, FailCount: 1,
+		LastStatus: "success", RunCount: 8, FailCount: 1, RetryCount: 2,
 	}
 	if err := db.SaveSchedulerTask(context.Background(), state); err != nil {
 		t.Fatalf("save scheduler state: %v", err)

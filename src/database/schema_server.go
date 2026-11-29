@@ -138,6 +138,7 @@ var serverCreateStatements = []string{
 		last_error  TEXT,
 		run_count   INTEGER NOT NULL DEFAULT 0,
 		fail_count  INTEGER NOT NULL DEFAULT 0,
+		retry_count INTEGER NOT NULL DEFAULT 0,
 		locked_by   TEXT,
 		locked_at   INTEGER
 	)`,
@@ -184,6 +185,7 @@ var serverCreateStatements = []string{
 // serverSchemaUpdates contains idempotent schema updates for server.db
 // Per AI.md PART 10: Add new columns/indexes here, safe to run multiple times
 var serverSchemaUpdates = []string{
+	`ALTER TABLE scheduler_tasks ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0`,
 	// Version: add the previous-window value used by the sliding rate-limit counter.
 	`ALTER TABLE rate_limits ADD COLUMN prev_count INTEGER NOT NULL DEFAULT 0`,
 	// Version: persist the authorization scope for owner and linked tokens.
