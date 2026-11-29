@@ -234,7 +234,7 @@ func (s *Scheduler) checkAndRunTasks() {
 				task.RetryCount = 0
 			}
 			due = append(due, task)
-			task.NextRun = s.calculateNextRun(task.Schedule)
+			task.NextRun = s.calculateTaskNextRun(task.ID, task.Schedule)
 		}
 	}
 	s.mu.Unlock()
@@ -415,7 +415,7 @@ func (s *Scheduler) SetI2PHealthHandler(handler TaskHandler) error {
 				task.NextRun = time.Now()
 				runCatchUp = true
 			} else {
-				task.NextRun = s.calculateNextRun(task.Schedule)
+				task.NextRun = s.calculateTaskNextRun(task.ID, task.Schedule)
 			}
 		}
 		s.mu.Unlock()
@@ -472,7 +472,7 @@ func (s *Scheduler) RegisterTask(id, name, schedule string, handler TaskHandler,
 		Schedule:    schedule,
 		Handler:     handler,
 		Enabled:     enabled,
-		NextRun:     s.calculateNextRun(schedule),
+		NextRun:     s.calculateTaskNextRun(id, schedule),
 		RetryOnFail: retryOnFail,
 		RetryDelay:  retryDelay,
 	}
@@ -536,6 +536,26 @@ func (s *Scheduler) calculateNextRun(schedule string) time.Time {
 		return next
 	}
 
+	if next, err := nextCronRun(schedule, now); err == nil {
+		return next
+	}
+	return now.Add(time.Hour)
+}
+
+func (s *Scheduler) calculateTaskNextRun(id, schedule string) time.Time {
+	if id != "log_rotation" {
+		return s.calculateNextRun(schedule)
+	}
+	now := time.Now().UTC()
+	if strings.HasPrefix(schedule, "@every ") {
+		duration, err := time.ParseDuration(strings.TrimPrefix(schedule, "@every "))
+		if err == nil {
+			return now.Add(duration)
+		}
+	}
+	if next, ok := nextSpecialRun(schedule, now); ok {
+		return next
+	}
 	if next, err := nextCronRun(schedule, now); err == nil {
 		return next
 	}
@@ -719,7 +739,7 @@ func (s *Scheduler) updateNextRun(id string) {
 	defer s.mu.Unlock()
 
 	if task, ok := s.tasks[id]; ok {
-		task.NextRun = s.calculateNextRun(task.Schedule)
+		task.NextRun = s.calculateTaskNextRun(task.ID, task.Schedule)
 	}
 }
 
@@ -738,7 +758,7 @@ func (s *Scheduler) checkMissedTasks() {
 		if now.Sub(task.NextRun) <= s.catchUp {
 			task.NextRun = now
 		} else {
-			task.NextRun = s.calculateNextRun(task.Schedule)
+			task.NextRun = s.calculateTaskNextRun(task.ID, task.Schedule)
 		}
 	}
 	s.mu.Unlock()

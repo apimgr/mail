@@ -145,7 +145,10 @@ Rotation supports `never`, `daily`, `weekly`, `monthly`, `yearly`, size limits
 such as `50MB`, and a time-plus-size pair. Retention accepts `none`, a count,
 an age such as `14d`, `4w`, or `6m`, or `forever`. `SIGUSR1` reopens active log
 files after external rotation; `SIGUSR2` writes an operational status snapshot
-without stopping the server. The debug log is disabled by default.
+without stopping the server. The required `log_rotation` scheduler task checks
+active logs daily at 00:00 UTC, independent of the configured scheduler
+timezone; normal log writes also apply each file's policy when it becomes due.
+The debug log is disabled by default.
 
 ```yaml
 server:

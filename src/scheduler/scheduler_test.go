@@ -416,6 +416,21 @@ func TestScheduleCalculationsAndTaskRegistration(t *testing.T) {
 	}
 }
 
+func TestLogRotationScheduleAlwaysUsesUTC(t *testing.T) {
+	s, err := New(nil, config.SchedulerConfig{Timezone: "America/Los_Angeles", CatchUpWindow: "1h"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := s.calculateTaskNextRun("log_rotation", "0 0 * * *")
+	if next.Location() != time.UTC || next.Hour() != 0 || next.Minute() != 0 {
+		t.Fatalf("log rotation next run = %s (%s), want midnight UTC", next, next.Location())
+	}
+	localNext := s.calculateTaskNextRun("backup_daily", "0 2 * * *")
+	if localNext.Location().String() != "America/Los_Angeles" {
+		t.Fatalf("backup next run location = %s, want scheduler timezone", localNext.Location())
+	}
+}
+
 func TestSchedulerRetriesConfiguredFailuresWithExponentialBackoff(t *testing.T) {
 	enabled := true
 	s, err := New(nil, config.SchedulerConfig{Tasks: map[string]config.SchedulerTaskConfig{
