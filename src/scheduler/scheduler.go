@@ -54,6 +54,7 @@ type Task struct {
 	Enabled     bool
 	RetryOnFail bool
 	RetryDelay  time.Duration
+	Timeout     time.Duration
 	RetryCount  int
 	LastRun     time.Time
 	NextRun     time.Time
@@ -273,7 +274,13 @@ func (s *Scheduler) runTask(task *Task) {
 				err = fmt.Errorf("task panic: %v", recovered)
 			}
 		}()
-		err = task.Handler(s.ctx)
+		timeout := task.Timeout
+		if timeout <= 0 {
+			timeout = time.Hour
+		}
+		taskCtx, cancel := context.WithTimeout(s.ctx, timeout)
+		defer cancel()
+		err = task.Handler(taskCtx)
 	}()
 
 	duration := time.Since(startTime)
@@ -470,6 +477,7 @@ func (s *Scheduler) RegisterTask(id, name, schedule string, handler TaskHandler,
 	}
 	retryOnFail := false
 	retryDelay := 5 * time.Minute
+	timeout := time.Hour
 	if configured, ok := s.config.Tasks[id]; ok {
 		retryOnFail = configured.RetryOnFail
 		if configured.RetryDelay != "" {
@@ -477,6 +485,13 @@ func (s *Scheduler) RegisterTask(id, name, schedule string, handler TaskHandler,
 				retryDelay = parsed
 			} else {
 				logger.Warnf("invalid server.scheduler.tasks.%s.retry_delay %q, using default 5m", id, configured.RetryDelay)
+			}
+		}
+		if configured.Timeout != "" {
+			if parsed, err := time.ParseDuration(configured.Timeout); err == nil && parsed > 0 {
+				timeout = parsed
+			} else {
+				logger.Warnf("invalid server.scheduler.tasks.%s.timeout %q, using default 1h", id, configured.Timeout)
 			}
 		}
 	}
@@ -490,6 +505,7 @@ func (s *Scheduler) RegisterTask(id, name, schedule string, handler TaskHandler,
 		NextRun:     s.calculateTaskNextRun(id, schedule),
 		RetryOnFail: retryOnFail,
 		RetryDelay:  retryDelay,
+		Timeout:     timeout,
 	}
 	if saved, ok := s.loaded[id]; ok {
 		task.LastRun = unixTime(saved.LastRun)

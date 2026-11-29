@@ -24,7 +24,7 @@ func TestSchedulerRegistersRunsAndStopsTasks(t *testing.T) {
 		return nil
 	}, true)
 	task := s.tasks["test"]
-	if task == nil || task.NextRun.Before(time.Now()) {
+	if task == nil || task.NextRun.Before(time.Now()) || task.Timeout != time.Hour {
 		t.Fatal("registered task has no future run time")
 	}
 	s.runTask(task)
@@ -39,6 +39,27 @@ func TestSchedulerRegistersRunsAndStopsTasks(t *testing.T) {
 	}
 	s.Start()
 	s.Stop()
+}
+
+func TestTaskTimeoutCancelsHandler(t *testing.T) {
+	s, err := New(nil, config.SchedulerConfig{Tasks: map[string]config.SchedulerTaskConfig{
+		"timeout": {Timeout: "10ms"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.RegisterTask("timeout", "Timeout", "@every 1h", func(ctx context.Context) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}, true)
+	task := s.tasks["timeout"]
+	if task.Timeout != 10*time.Millisecond {
+		t.Fatalf("configured timeout = %s, want 10ms", task.Timeout)
+	}
+	s.runTask(task)
+	if task.LastStatus != "failed" || task.LastError != context.DeadlineExceeded.Error() {
+		t.Fatalf("timed out task state = %#v", task)
+	}
 }
 
 func TestSetTaskHandlerOverridesBuiltInHandler(t *testing.T) {

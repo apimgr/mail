@@ -324,9 +324,10 @@ its implementation is complete and committed.
   cleanup task now removes expired CAPTCHA challenges from `server.db` using
   the required indexed table. The obsolete session-cleanup task and new
   `admin_sessions` table creation were removed to match the token-only identity
-  model. Fourteen required tasks are registered and per-task enabled/schedule
-  policy plus exponential retries are implemented; Tor/I2P tasks are omitted
-  because the scheduler is not given their feature state. Retired PGP key
+  model. Fourteen baseline tasks are registered and per-task enabled/schedule
+  policy, one-hour-default execution deadlines, and exponential retries are
+  implemented. I2P health registers only when I2P is enabled; Tor health and
+  `ip_block_cleanup` remain missing. Retired PGP key
   cleanup, configured log rotation, and disk-space monitoring are implemented.
   Disk alerts deduplicate by filesystem volume, repeat at the configured
   interval, and clear after recovery. Log rotation always calculates its
@@ -375,7 +376,7 @@ its implementation is complete and committed.
   verification. Provider release workflows and branch-protection verification
   remain.
 - [ ] Expand the unit, integration, browser, and cross-platform coverage
-  required by AI.md PART 28. The latest wrapped `make test` gate passed with 60.4%
+  required by AI.md PART 28. The latest wrapped `make test` gate passed with 60.3%
   statement coverage; the Docker server/client smoke suite now sets a reserved
   test `DOMAIN` and passed. Tor bootstrap was skipped because the current
   network cannot reach Tor; the suite verified I2P and the app health contract.

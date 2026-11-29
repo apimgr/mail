@@ -508,6 +508,22 @@ server:
     idle_purge_days: 90
 ```
 
+## Scheduler task timeouts
+
+Each built-in task accepts a `timeout` duration in
+`server.scheduler.tasks.<task_id>`. The default is `1h`; a valid positive Go
+duration such as `30m` or `90s` sets the deadline passed to the task handler.
+Invalid or non-positive values produce a warning and use the default. Task
+handlers must honor the context deadline to stop their work.
+
+```yaml
+server:
+  scheduler:
+    tasks:
+      backup_daily:
+        timeout: 2h
+```
+
 This is a description of the current code surface, not a complete supported
 configuration contract. The complete schema, unknown-key handling, remaining
 secret storage, generated defaults, and operator guidance remain in the

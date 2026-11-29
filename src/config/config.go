@@ -446,6 +446,7 @@ type SchedulerTaskConfig struct {
 	Schedule    string `yaml:"schedule"`
 	RetryOnFail bool   `yaml:"retry_on_fail"`
 	RetryDelay  string `yaml:"retry_delay"`
+	Timeout     string `yaml:"timeout"`
 }
 
 type RateLimitWindowConfig struct {
