@@ -67,8 +67,9 @@ or its configured outbound circuit is not established. When I2P is enabled,
 `i2p_health` checks its provider every 10 minutes and restarts it after an
 error or missing provider. Database and self-health probes run; token cleanup
 removes expired CAPTCHA challenges and applies the configured owner idle purge.
-Log rotation, disk-space checks, security-report cleanup, and PGP keyserver
-retry are implemented. CAPTCHA issuance and verification, including simple,
+Log rotation, disk-space checks, security-report cleanup, PGP keyserver retry,
+and expired temporary IP block cleanup run as scheduled tasks. CAPTCHA issuance
+and verification, including simple,
 reCAPTCHA, and hCaptcha flows, are not yet implemented. Backup, GeoIP,
 certificate, CVE, and blocklist providers remain unavailable; see the project
 backlog for the current inventory.

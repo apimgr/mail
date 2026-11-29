@@ -328,7 +328,8 @@ its implementation is complete and committed.
   policy, one-hour-default execution deadlines, and exponential retries are
   implemented. I2P health registers only when I2P is enabled; Tor health now
   registers only when its executable is available and restarts unhealthy Tor.
-  `ip_block_cleanup` remains missing. Retired PGP key
+  `ip_block_cleanup` removes expired temporary blocks every minute; IP block
+  creation, enforcement, and allowlist management remain incomplete. Retired PGP key
   cleanup, configured log rotation, and disk-space monitoring are implemented.
   Disk alerts deduplicate by filesystem volume, repeat at the configured
   interval, and clear after recovery. Log rotation always calculates its

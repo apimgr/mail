@@ -471,7 +471,8 @@ func TestScheduleCalculationsAndTaskRegistration(t *testing.T) {
 		"blocklist_update": "0 4 * * *", "security_cleanup": "30 3 * * *",
 		"keyserver_retry": "@every 15m", "cve_update": "0 5 * * *",
 		"update_check": "0 6 * * *", "token_cleanup": "@every 15m",
-		"log_rotation": "0 0 * * *", "backup_daily": "0 2 * * *",
+		"ip_block_cleanup": "@every 1m",
+		"log_rotation":     "0 0 * * *", "backup_daily": "0 2 * * *",
 		"backup_hourly": "@hourly", "disk_check": "@every 5m",
 		"database_check": "@every 1m", "healthcheck_self": "@every 5m",
 	}
@@ -494,6 +495,54 @@ func TestScheduleCalculationsAndTaskRegistration(t *testing.T) {
 	}
 	if err := s.saveState(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIPBlockCleanupRemovesOnlyExpiredTemporaryBlocks(t *testing.T) {
+	cfg := &config.Config{}
+	cfg.Database.Driver = "sqlite"
+	cfg.Database.Name = filepath.Join(t.TempDir(), "ip-block-cleanup.db")
+	db, err := database.Connect(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close database: %v", err)
+		}
+	})
+	if err := db.EnsureSchema(); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Unix()
+	for _, block := range []struct {
+		ip        string
+		expiresAt int64
+	}{{"192.0.2.1", now - 1}, {"192.0.2.2", now + 3600}} {
+		if _, err := db.ServerDB.Exec(`INSERT INTO ip_blocks (ip, reason, blocked_at, expires_at) VALUES (?, ?, ?, ?)`, block.ip, "test", now-3600, block.expiresAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.taskIPBlockCleanup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.ServerDB.QueryRow(`SELECT COUNT(*) FROM ip_blocks`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("remaining IP blocks = %d, want 1", count)
+	}
+	var remaining string
+	if err := db.ServerDB.QueryRow(`SELECT ip FROM ip_blocks`).Scan(&remaining); err != nil {
+		t.Fatal(err)
+	}
+	if remaining != "192.0.2.2" {
+		t.Fatalf("remaining IP block = %q, want 192.0.2.2", remaining)
 	}
 }
 

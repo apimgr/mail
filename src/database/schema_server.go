@@ -25,6 +25,15 @@ var serverCreateStatements = []string{
 	)`,
 
 	`CREATE INDEX IF NOT EXISTS idx_rate_limits_window ON rate_limits(window_start)`,
+	`CREATE TABLE IF NOT EXISTS ip_blocks (
+		ip TEXT PRIMARY KEY,
+		reason TEXT NOT NULL DEFAULT '',
+		blocked_at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL,
+		offense_count INTEGER NOT NULL DEFAULT 1,
+		auto_blocked INTEGER NOT NULL DEFAULT 1 CHECK (auto_blocked IN (0, 1))
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_ip_blocks_expiry ON ip_blocks(expires_at)`,
 
 	`CREATE TABLE IF NOT EXISTS captcha_challenges (
 		id          VARCHAR(32) PRIMARY KEY,

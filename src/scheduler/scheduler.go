@@ -338,6 +338,7 @@ func (s *Scheduler) registerBuiltInTasks() {
 	s.RegisterTask("cve_update", "CVE Database Update", "0 5 * * *", unavailableTask("CVE and Trivy database update"), true)
 	s.RegisterTask("update_check", "Release Update Check", "0 6 * * *", unavailableTask("release update check"), true)
 	s.RegisterTask("token_cleanup", "Token Cleanup", "@every 15m", s.taskTokenCleanup, true)
+	s.RegisterTask("ip_block_cleanup", "IP Block Cleanup", "@every 1m", s.taskIPBlockCleanup, true)
 	s.RegisterTask("log_rotation", "Log Rotation", "0 0 * * *", s.taskLogRotation, true)
 	s.RegisterTask("backup_daily", "Daily Backup", "0 2 * * *", s.taskBackupDaily, true)
 	s.RegisterTask("backup_hourly", "Hourly Backup", "@hourly", unavailableTask("hourly backup"), false)
@@ -936,6 +937,19 @@ func (s *Scheduler) taskTokenCleanup(ctx context.Context) error {
 		if removed > 0 {
 			logger.Infof("Purged %d idle owner identities", removed)
 		}
+	}
+	return nil
+}
+
+func (s *Scheduler) taskIPBlockCleanup(ctx context.Context) error {
+	if s.db == nil || s.db.ServerDB == nil {
+		return fmt.Errorf("ip block cleanup requires the server database")
+	}
+	if err := s.db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `DELETE FROM ip_blocks WHERE expires_at <= ?`, time.Now().UTC().Unix())
+		return err
+	}); err != nil {
+		return fmt.Errorf("remove expired ip blocks: %w", err)
 	}
 	return nil
 }
